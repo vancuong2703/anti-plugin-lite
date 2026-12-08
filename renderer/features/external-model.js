@@ -3,9 +3,12 @@ import { el, svgEl, injectStyle } from '../core/dom.js';
 import { getLang, tr } from '../core/i18n.js';
 import { currentConversationId } from '../core/conversation.js';
 import { flexAnchor } from './composer-bar.js';
+import { providerValues } from '../core/bindings.js';
 
 const TRIGGER_SEL = '.surface-composer-card [data-testid="model-selector-trigger"]';
 const INPUT_BOX_SEL = '[data-testid="agent-input-box"]';
+const EDIT_TARGET_ATTR = 'data-agy-editing-target';
+const EDIT_SLOT_ATTR = 'data-agy-editor-slot';
 const SEND_BTN_SEL = '[data-testid="send-button"],button[aria-label="Send message"],button[data-agy-original-aria-label="Send message"],button[aria-label="Gửi tin nhắn"]';
 const POPUP_SEL = '[role="listbox"],[role="menu"],[data-select-popup],[data-agy-lite-select-popup],[data-agy-lite-external-popover]';
 
@@ -252,7 +255,7 @@ function renderSafeMarkdown(text) {
 
 function activeWorkspaceFromStore(store) {
   try {
-    const cid = currentConversationId();
+    const cid = currentConversationId(globalThis.location?.pathname);
     if (!cid) return '';
     const sum = store?.getState?.()?.trajectorySummaries?.summaries?.[cid];
     const uri = sum?.workspaces?.[0]?.workspaceFolderAbsoluteUri
@@ -273,7 +276,10 @@ function activeWorkspaceFromStore(store) {
 export const externalModelFeature = {
   id: 'external-model',
   settingKey: 'externalModels',
-  extraSettingKeys: ['language', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
+  // Mode/model/language/permission changes are applied in place via ctx.onSettings (no remount),
+  // so the popover, drawer and current session survive a mode switch.
+  extraSettingKeys: [],
+  liveSettingKeys: ['language', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
   requires: [],
   mount(ctx) {
     const callRpc = (m, p) => (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc.call(m, p));
@@ -495,7 +501,7 @@ export const externalModelFeature = {
       }, POLL_MS);
     }
 
-    async function sendDirectPrompt(promptText) {
+    async function sendDirectPrompt(promptText, inputBox = null) {
       const text = String(promptText || '').trim();
       if (!text) return;
       const ref = settings.externalDefaultModel || '';
@@ -507,7 +513,7 @@ export const externalModelFeature = {
       }
       openDrawer();
       const cwd = customCwd.trim() || activeWorkspaceFromStore(ctx.caps?.store);
-      const cid = currentConversationId();
+      const cid = currentConversationId(globalThis.location?.pathname);
       try {
         const res = await callRpc('external.run', {
           sessionId: currentSessionId || undefined,
@@ -523,6 +529,7 @@ export const externalModelFeature = {
           currentSessionId = res.sessionId;
           sessionData = res;
           drawerDraft = '';
+          if (inputBox) clearNativeComposer(inputBox);
           renderDrawer();
           if (res.status === 'running') startPolling();
         } else {
@@ -661,8 +668,39 @@ export const externalModelFeature = {
       return String(ce?.innerText ?? ce?.textContent ?? '').trim();
     }
 
+    // Best effort: empty the native composer after a successful direct send (Lexical editor via fiber,
+    // else the contenteditable DOM).
+    function clearNativeComposer(inputBox) {
+      try {
+        const vals = providerValues(inputBox);
+        const ibCtx = vals.find((v) => v && v.inputBoxRef && typeof v.getLexicalEditor === 'function');
+        const box = ibCtx?.inputBoxRef?.current;
+        const editor = box?.lexicalRef?.current ?? ibCtx?.getLexicalEditor?.();
+        const lex = ctx.caps?.lexical;
+        if (editor && typeof editor.setEditorState === 'function' && lex?.IJ && lex?.LN) {
+          editor.setEditorState(lex.IJ(editor, lex.LN([{ chunk: { case: 'text', value: '' } }])));
+          box?.setMediaAttachments?.([]);
+          return;
+        }
+      } catch { /* fall through to DOM */ }
+      try {
+        const ce = inputBox?.querySelector?.('[contenteditable="true"]');
+        if (ce) ce.textContent = '';
+      } catch { /* ignore */ }
+    }
+
     function shouldInterceptComposer() {
       return settings.externalMode === 'direct' && Boolean(settings.externalDefaultModel);
+    }
+
+    // Direct mode sends the main conversation composer's text only (attachments and @mentions are not
+    // forwarded). Never intercept an inline message edit (F10), a dialog composer or any secondary composer.
+    function isMainComposer(inputBox) {
+      if (!inputBox) return false;
+      if (document.querySelector?.(`[${EDIT_TARGET_ATTR}]`)) return false;
+      if (inputBox.closest?.(`[${EDIT_SLOT_ATTR}], [role="dialog"]`)) return false;
+      const main = document.querySelector?.(INPUT_BOX_SEL);
+      return !main || main === inputBox;
     }
 
     const onKeyDown = (ev) => {
@@ -677,12 +715,13 @@ export const externalModelFeature = {
         || (ev.target?.getAttribute?.('contenteditable') === 'true' && ev.target?.closest?.(INPUT_BOX_SEL));
       if (!inEditor) return;
       const inputBox = ev.target.closest(INPUT_BOX_SEL);
+      if (!isMainComposer(inputBox)) return;
       const text = extractComposerText(inputBox);
       if (!text) return;
       ev.preventDefault?.();
       ev.stopImmediatePropagation?.();
       ev.stopPropagation?.();
-      sendDirectPrompt(text);
+      sendDirectPrompt(text, inputBox);
     };
 
     const onClick = (ev) => {
@@ -693,14 +732,22 @@ export const externalModelFeature = {
       const sendBtn = ev.target?.closest?.(SEND_BTN_SEL);
       if (!sendBtn || sendBtn.disabled) return;
       const inputBox = sendBtn.closest?.(INPUT_BOX_SEL) ?? document.querySelector?.(INPUT_BOX_SEL);
-      if (!inputBox) return;
+      if (!isMainComposer(inputBox)) return;
       const text = extractComposerText(inputBox);
       if (!text) return;
       ev.preventDefault?.();
       ev.stopImmediatePropagation?.();
       ev.stopPropagation?.();
-      sendDirectPrompt(text);
+      sendDirectPrompt(text, inputBox);
     };
+
+    ctx.onSettings?.((next) => {
+      if (disposed || !next) return;
+      settings = next;
+      syncPill();
+      if (popoverEl) renderPopover();
+      if (drawerEl) renderDrawer();
+    });
 
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('click', onClick, true);
