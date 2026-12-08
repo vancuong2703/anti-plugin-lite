@@ -699,8 +699,9 @@ export const externalModelFeature = {
       if (!inputBox) return false;
       if (document.querySelector?.(`[${EDIT_TARGET_ATTR}]`)) return false;
       if (inputBox.closest?.(`[${EDIT_SLOT_ATTR}], [role="dialog"]`)) return false;
-      // Structural: the main composer lives in the card that holds the model selector trigger.
-      const card = inputBox.closest?.('.surface-composer-card');
+      // Structural: the main composer is tied to the card that holds the model selector trigger.
+      // Live 2.38 nests the card inside agent-input-box; accept the card as an ancestor too.
+      const card = inputBox.querySelector?.('.surface-composer-card') ?? inputBox.closest?.('.surface-composer-card');
       return Boolean(card?.querySelector?.('[data-testid="model-selector-trigger"]'));
     }
 

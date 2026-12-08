@@ -90,9 +90,10 @@ function setup(extraBody = () => {}) {
   row.append(trigger);
   const inputBox = doc.createElement('div'); inputBox.setAttribute('data-testid', 'agent-input-box');
   const ce = doc.createElement('div'); ce.setAttribute('contenteditable', 'true'); ce.textContent = 'hello';
-  inputBox.append(ce);
-  card.append(row, inputBox);
-  doc.body.append(card);
+  // Live Antigravity 2.38 nesting: agent-input-box wraps .surface-composer-card, which holds the trigger row.
+  card.append(row, ce);
+  inputBox.append(card);
+  doc.body.append(inputBox);
   extraBody(doc);
   return { doc, trigger, inputBox, ce, row };
 }
@@ -158,7 +159,7 @@ test('direct mode does not intercept an inline message edit or a second composer
 
     // Edit over; a secondary composer (not the first agent-input-box) is also ignored.
     step.remove();
-    env.doc.body.childNodes[0].append(env.inputBox);
+    env.doc.body.append(env.inputBox);
     const other = env.doc.createElement('div'); other.setAttribute('data-testid', 'agent-input-box');
     const ce2 = env.doc.createElement('div'); ce2.setAttribute('contenteditable', 'true'); ce2.textContent = 'side';
     other.append(ce2);
