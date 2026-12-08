@@ -230,6 +230,13 @@ test('fileMenuFeature opens menu on right-click, runs RPC actions, and cleans up
     doc.fire('keydown', { key: 'Escape' });
     assert.equal(doc.querySelector('[data-agy-lite-file-menu]'), null);
 
+    // M7: scroll of an unrelated element keeps the menu; ancestor of the anchor closes it
+    doc.fire('contextmenu', { target: link, clientX: 50, clientY: 60 });
+    doc.fire('scroll', { target: { contains: () => false } });
+    assert.ok(doc.querySelector('[data-agy-lite-file-menu]'));
+    doc.fire('scroll', { target: { contains: (n) => n === link } });
+    assert.equal(doc.querySelector('[data-agy-lite-file-menu]'), null);
+
     unmount();
   } finally {
     globalThis.document = prevDoc;

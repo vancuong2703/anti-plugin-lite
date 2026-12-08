@@ -177,6 +177,7 @@ export const fileMenuFeature = {
     const callRpc = (m, p) => (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc.call(m, p));
     const removeStyle = injectStyle('file-menu', CSS);
     let menuEl = null;
+    let anchorEl = null;
     let submenuEl = null;
     let toastEl = null;
     let toastTimer = null;
@@ -273,6 +274,7 @@ export const fileMenuFeature = {
     }
 
     function openMenu(hit, x, y) {
+      anchorEl = hit?.el ?? null;
       closeMenu();
       const menu = el('div', { class: POPOVER_CLASS, role: 'menu', [MENU_ATTR]: '' });
       const pos = clampPosition(x, y, 210, 150);
@@ -379,11 +381,19 @@ export const fileMenuFeature = {
     };
 
     const onDismiss = () => { if (menuEl) closeMenu(); };
+    // Close only on scrolls of the page or an ancestor of the anchor; ignore chat auto-scroll elsewhere.
+    const onScroll = (ev) => {
+      if (!menuEl) return;
+      const t = ev?.target;
+      if (!t || t === document || t === document.documentElement || t === document.body) { closeMenu(); return; }
+      if (t.closest?.(`[${MENU_ATTR}], [${SUBMENU_ATTR}]`)) return;
+      if (anchorEl && typeof t.contains === 'function' && t.contains(anchorEl)) closeMenu();
+    };
 
     document.addEventListener('contextmenu', onContextMenu, true);
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onOutsidePointer, true);
-    document.addEventListener('scroll', onDismiss, true);
+    document.addEventListener('scroll', onScroll, true);
     globalThis.addEventListener?.('resize', onDismiss);
     globalThis.addEventListener?.('blur', onDismiss);
 
@@ -397,7 +407,7 @@ export const fileMenuFeature = {
       document.removeEventListener('contextmenu', onContextMenu, true);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onOutsidePointer, true);
-      document.removeEventListener('scroll', onDismiss, true);
+      document.removeEventListener('scroll', onScroll, true);
       globalThis.removeEventListener?.('resize', onDismiss);
       globalThis.removeEventListener?.('blur', onDismiss);
     };
