@@ -235,3 +235,56 @@ test('emptyDir deletes files but tolerates a locked directory', () => {
     assert.throws(() => emptyDir({ ...fakeFs, rmdirSync: () => { throw locked('EACCES'); } }, path, dir), /locked/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('emptyDir skips a locked file (EBUSY) and still deletes the others', () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'locked.log'), 'x');
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'x');
+    const fakeFs = {
+      readdirSync: (d) => fs.readdirSync(d),
+      lstatSync: (d) => fs.lstatSync(d),
+      rmdirSync: (d) => fs.rmdirSync(d),
+      rmSync: (f, o) => {
+        if (f.endsWith('locked.log')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        fs.rmSync(f, o);
+      },
+    };
+    assert.doesNotThrow(() => emptyDir(fakeFs, path, dir));
+    assert.ok(fs.existsSync(path.join(dir, 'locked.log')));
+    assert.ok(!fs.existsSync(path.join(dir, 'b.txt')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('uninstall warns with the path and keeps the exit code when installDir is locked', async () => {
+  const run = async (locked) => {
+    const home = tmpDir();
+    try {
+      const p = agyPaths({ home, env: {} });
+      fs.mkdirSync(p.installDir, { recursive: true });
+      fs.writeFileSync(path.join(p.installDir, 'locked.log'), 'x');
+      const fsImpl = {
+        readdirSync: (d) => fs.readdirSync(d),
+        lstatSync: (d) => fs.lstatSync(d),
+        rmSync: (f, o) => {
+          if (locked && f.endsWith('locked.log')) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+          fs.rmSync(f, o);
+        },
+        rmdirSync: (d) => {
+          if (locked) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+          fs.rmdirSync(d);
+        },
+      };
+      const warns = [];
+      const code = await uninstallMain(['--home', home, '--skip-shortcuts'], { log: () => {}, warn: (m) => warns.push(m), fsImpl });
+      return { code, warns, installDir: p.installDir };
+    } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  };
+  const ok = await run(false);
+  const bad = await run(true);
+  assert.equal(bad.code, ok.code);
+  assert.equal(ok.warns.length, 0);
+  assert.equal(bad.warns.length, 1);
+  assert.match(bad.warns[0], /Antigravity đang chạy/);
+  assert.ok(bad.warns[0].includes(bad.installDir));
+});

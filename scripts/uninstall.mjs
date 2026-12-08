@@ -6,7 +6,7 @@ import { disableLite, backupAndWriteConfig } from '../lib/config.mjs';
 import { emptyDir, LOCKED } from '../lib/fsutil.mjs';
 import { revertShortcuts } from '../lib/shortcuts.mjs';
 
-export async function main(argv, { runner, log = console.log, warn = console.error } = {}) {
+export async function main(argv, { runner, log = console.log, warn = console.error, fsImpl = fs } = {}) {
   const homeIdx = argv.indexOf('--home');
   const paths = agyPaths(homeIdx >= 0 ? { home: argv[homeIdx + 1] } : {});
   const skipShortcuts = argv.includes('--skip-shortcuts');
@@ -25,9 +25,9 @@ export async function main(argv, { runner, log = console.log, warn = console.err
     }
   }
 
-  emptyDir(fs, path, paths.installDir);
+  emptyDir(fsImpl, path, paths.installDir);
   try {
-    fs.rmdirSync(paths.installDir);
+    fsImpl.rmdirSync(paths.installDir);
   } catch (e) {
     if (e.code !== 'ENOENT') {
       if (!LOCKED.has(e.code)) throw e;
