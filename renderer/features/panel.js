@@ -56,6 +56,9 @@ export function createPanelFeature() {
       let error = '';
       let onKey = null;
       let onResize = null;
+      let onNav = null;
+      let navRoot = null;
+      let openPath = null;
       const removeStyle = injectStyle('panel', CSS);
 
       const syncEntry = () => {
@@ -81,7 +84,11 @@ export function createPanelFeature() {
           el('span', {}, 'Agy Lite'));
       };
 
+      const pathname = () => globalThis.location?.pathname ?? null;
+      const inEntry = (t) => { for (let n = t; n; n = n.parentNode) if (n.getAttribute?.('data-agy-lite-entry') != null) return true; return false; };
+
       const attachEntry = () => {
+        if (overlay && pathname() !== openPath) close();
         const existing = document.querySelector(ENTRY);
         const settingsBtn = document.querySelector(SETTINGS_BTN);
         if (settingsBtn?.parentNode) {
@@ -154,8 +161,11 @@ export function createPanelFeature() {
       function close() {
         if (onKey) document.removeEventListener('keydown', onKey, true);
         if (onResize) window.removeEventListener?.('resize', onResize);
+        if (onNav) navRoot.removeEventListener('click', onNav, true);
         onKey = null;
         onResize = null;
+        onNav = null;
+        navRoot = null;
         overlay?.remove();
         overlay = null;
         pageBody = null;
@@ -175,6 +185,10 @@ export function createPanelFeature() {
         place();
         onResize = place;
         window.addEventListener?.('resize', onResize);
+        openPath = pathname();
+        navRoot = document.querySelector(SIDEBAR) ?? document;
+        onNav = (ev) => { if (!inEntry(ev.target)) close(); };
+        navRoot.addEventListener('click', onNav, true);
         onKey = (ev) => { if (ev.key === 'Escape') close(); };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);

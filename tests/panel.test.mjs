@@ -12,8 +12,13 @@ function fakeNode(tag) {
     get nextSibling() { return this.parentNode ? this.parentNode.children[this.parentNode.children.indexOf(this) + 1] ?? null : null; },
     setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.className = String(v); },
     getAttribute(k) { return this.attrs[k] ?? null; },
-    addEventListener(t, f) { (this.listeners[t] ??= []).push(f); },
-    click() { for (const f of this.listeners.click ?? []) f({ target: this }); },
+    addEventListener(t, f, cap) { (this.listeners[t] ??= []).push(f); if (cap) (this.capture ??= []).push(f); },
+    removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] ?? []).filter((x) => x !== f); this.capture = (this.capture ?? []).filter((x) => x !== f); },
+    click() {
+      const chain = []; for (let n = this.parentNode; n; n = n.parentNode) chain.unshift(n);
+      for (const a of chain) for (const f of [...(a.capture ?? [])]) f({ target: this });
+      for (const f of [...(this.listeners.click ?? [])]) f({ target: this });
+    },
     append(...c) { for (const x of c) { if (x.nodeType === 3) { this.children.push(x); continue; } x.parentNode?.children.splice(x.parentNode.children.indexOf(x), 1); x.parentNode = this; this.children.push(x); } },
     replaceChildren(...c) { for (const x of this.children) x.parentNode = null; this.children = []; this.append(...c); },
     insertBefore(x, ref) {
@@ -223,4 +228,34 @@ test('unmount removes entry, panel and listeners', () => {
     assert.equal(env.docListeners.keydown.length, 0);
     assert.equal(env.winListeners.resize.length, 0);
   } finally { m.restore(); }
+});
+
+test('sidebar navigation and path changes close the page; entry click still toggles', () => {
+  const env = setup();
+  const other = fakeNode('a');
+  env.container.append(other);
+  const saved = globalThis.location;
+  globalThis.location = { pathname: '/a' };
+  const m = mountPanel(env);
+  try {
+    const entry = env.settingsBtn.previousSibling;
+    const nodeCount = () => env.side.capture?.length ?? 0;
+    entry.click();
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
+    assert.equal(nodeCount(), 1);
+    entry.click(); // toggles closed once, not close+reopen
+    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+    assert.equal(nodeCount(), 0);
+    entry.click();
+    other.click();
+    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+    assert.equal(nodeCount(), 0);
+    entry.click();
+    for (const f of m.subs) f();
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
+    globalThis.location = { pathname: '/b' };
+    for (const f of m.subs) f();
+    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+    assert.equal(env.winListeners.resize.length, 0);
+  } finally { m.un(); m.restore(); globalThis.location = saved; }
 });
