@@ -143,3 +143,24 @@ test('refuses a non-loopback webSocketDebuggerUrl', async () => {
   assert.equal(isLoopbackWs('ws://127.0.0.1.evil.com/x'), false);
   assert.equal(isLoopbackWs('garbage'), false);
 });
+
+test('oversized or unserializable replies become errors (I6)', async () => {
+  const cdp = fakeCdp();
+  cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
+  const host = mkHost(cdp, async (m) => (m === 'huge' ? 'x'.repeat(5 * 1024 * 1024) : 10n));
+  host.start();
+  await until(() => cdp.sent.length >= 6);
+  cdp.emit('Runtime.executionContextCreated', mainCtx(7));
+  const call = async (id, method) => {
+    const n = cdp.sent.length;
+    cdp.emit('Runtime.bindingCalled', { name: '__agyLiteHost', payload: JSON.stringify({ id, method }), executionContextId: 7 });
+    await until(() => cdp.sent.length > n);
+    return cdp.sent[n];
+  };
+  const big = await call(1, 'huge');
+  assert.ok(big.params.expression.length < 1000);
+  assert.deepEqual(decode(big.params.expression, 1), { ok: false, error: 'REPLY_TOO_LARGE' });
+  const bigint = await call(2, 'bigint');
+  assert.deepEqual(decode(bigint.params.expression, 2), { ok: false, error: 'REPLY_UNSERIALIZABLE' });
+  host.stop();
+});

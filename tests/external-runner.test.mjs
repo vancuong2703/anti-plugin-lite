@@ -15,7 +15,7 @@ function mkTmp(t, prefix = 'agy-ext-') {
 
 test('resolveInsideCwd rejects path traversal and clampPermission enforces ceiling', (t) => {
   const cwd = mkTmp(t);
-  assert.ok(resolveInsideCwd(cwd, 'a/b.txt').startsWith(path.resolve(cwd)));
+  assert.ok(resolveInsideCwd(cwd, 'a/b.txt').startsWith(fs.realpathSync.native(cwd)));
   assert.throws(() => resolveInsideCwd(cwd, '../outside.txt'));
   assert.throws(() => resolveInsideCwd(cwd, path.resolve(cwd, '..', 'evil.txt')));
 
