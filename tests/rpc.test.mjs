@@ -137,3 +137,28 @@ test('phase 3 file.* RPCs validate params, gate on disabled, and delegate', asyn
     await assert.rejects(rpc(m, p), /DISABLED/);
   }
 });
+
+test('providers.* and external.* RPCs validate, manage providers, and clear default on delete', async () => {
+  const { rpc } = mkDeps();
+  const list0 = await rpc('providers.list');
+  assert.ok(Array.isArray(list0.providers));
+  assert.ok(Array.isArray(list0.presets) && list0.presets.length >= 8);
+
+  const up = await rpc('providers.upsert', {
+    name: 'Ollama',
+    protocol: 'openai',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    models: ['qwen2.5-coder:14b'],
+  });
+  assert.equal(up.ok, true);
+  const ref = `${up.provider.id}::qwen2.5-coder:14b`;
+  await rpc('settings.set', { patch: { externalDefaultModel: ref } });
+  assert.equal((await rpc('settings.get')).externalDefaultModel, ref);
+
+  await assert.rejects(rpc('external.run', { prompt: '' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('external.poll', { sessionId: '../bad' }), /^Error: INVALID_PARAMS$/);
+
+  const del = await rpc('providers.delete', { id: up.provider.id });
+  assert.equal(del.removed, true);
+  assert.equal((await rpc('settings.get')).externalDefaultModel, '');
+});

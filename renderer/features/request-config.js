@@ -6,7 +6,11 @@ export const STAGE_UPDATE_RULE = 'During this task, communicate brief visible pr
 export const EFFICIENT_IO_RULE = 'Reduce unnecessary model round trips while respecting the task and platform permissions. Locate relevant files and symbols with available purpose-built search tools first; otherwise prefer rg when available, respect ignore rules, and use commands appropriate to the operating system. Batch already-known, independent searches and file reads in the same tool round when supported. Keep dependent operations sequential and honor any user-requested sequence. Read sufficient surrounding code once; read small relevant files whole and bounded regions of large files. Reuse unchanged information. Prefer focused edits that preserve unrelated work. Run the checks appropriate to the change and avoid redundant checks after they pass. Report meaningful milestones rather than narrating every command. Lead the final response with the result; keep detail proportional to the task and honor explicit requests for detailed explanations. Do not assume any fixed command allowlist or promised performance gain.';
 
 const VALID_LIMITS = new Set([256000, 500000, 1000000]);
-const SECTION_NAMES = ['agy_lite_stage_updates', 'agy_lite_efficient_io'];
+const SECTION_NAMES = ['agy_lite_stage_updates', 'agy_lite_efficient_io', 'agy_lite_external_orchestrator'];
+
+export function buildExternalOrchestratorRule(target, permission = 'workspace-write') {
+  return `External Orchestrator Mode is active (target="${target}", permission="${permission}"). Act as the orchestrator: plan briefly, delegate local codebase exploration, editing, debugging, and reviews to the external API model via MCP tools external_worker_run (pass cwd and target="${target}") or external_ask (target="${target}"), then verify and summarize results concisely in the user's language.`;
+}
 
 function isAutoCommitEntry(entry) {
   if (!entry || typeof entry !== 'object') return false;
@@ -29,9 +33,16 @@ export function isAutoCommitRequest(payload, store) {
 
 export function configureRequest(base, opts, schema) {
   try {
-    const { stageUpdates = false, efficientIO = false, contextLimit = 0 } = opts ?? {};
+    const {
+      stageUpdates = false,
+      efficientIO = false,
+      contextLimit = 0,
+      externalOrchestratorTarget = '',
+      externalPermission = 'workspace-write',
+    } = opts ?? {};
     const limit = VALID_LIMITS.has(contextLimit) ? contextLimit : 0;
-    if (!stageUpdates && !efficientIO && !limit) return base;
+    const orchTarget = typeof externalOrchestratorTarget === 'string' ? externalOrchestratorTarget.trim() : '';
+    if (!stageUpdates && !efficientIO && !limit && !orchTarget) return base;
     const { I, tc, Wb } = schema ?? {};
     if (!I?.CascadeConfigSchema || typeof tc !== 'function' || typeof Wb !== 'function') return base;
 
@@ -48,7 +59,7 @@ export function configureRequest(base, opts, schema) {
       config.plannerConfig.noToolExplanation = false;
       config.plannerConfig.noToolSummary = false;
     }
-    if ((stageUpdates || efficientIO) && I.CascadePlannerConfigSchema && I.PromptSectionCustomizationConfigSchema && I.PromptSectionSchema) {
+    if ((stageUpdates || efficientIO || orchTarget) && I.CascadePlannerConfigSchema && I.PromptSectionCustomizationConfigSchema && I.PromptSectionSchema) {
       config.plannerConfig ||= Wb(I.CascadePlannerConfigSchema, {});
       const prompts = config.plannerConfig.promptSectionCustomizationConfig
         || Wb(I.PromptSectionCustomizationConfigSchema, {});
@@ -57,6 +68,7 @@ export function configureRequest(base, opts, schema) {
         ...kept,
         ...(stageUpdates ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[0], content: STAGE_UPDATE_RULE })] : []),
         ...(efficientIO ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[1], content: EFFICIENT_IO_RULE })] : []),
+        ...(orchTarget ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[2], content: buildExternalOrchestratorRule(orchTarget, externalPermission) })] : []),
       ];
       config.plannerConfig.promptSectionCustomizationConfig = prompts;
     }
@@ -107,16 +119,25 @@ function isWritable(obj, prop) {
 export const requestConfigFeature = {
   id: 'request-config',
   settingKey: null,
-  extraSettingKeys: ['stageUpdates', 'efficientIO', 'contextLimit'],
+  extraSettingKeys: ['stageUpdates', 'efficientIO', 'contextLimit', 'externalModels', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
   requires: ['service', 'cascadeSchema'],
   mount(ctx) {
     const { settings = {}, caps = {} } = ctx;
+    const externalOrchestratorTarget = (
+      settings.externalModels !== false
+      && settings.externalMode === 'orchestrator'
+      && settings.externalSubagents !== false
+      && typeof settings.externalDefaultModel === 'string'
+      && settings.externalDefaultModel.includes('::')
+    ) ? settings.externalDefaultModel.trim() : '';
     const opts = {
       stageUpdates: Boolean(settings.stageUpdates),
       efficientIO: Boolean(settings.efficientIO),
       contextLimit: VALID_LIMITS.has(settings.contextLimit) ? settings.contextLimit : 0,
+      externalOrchestratorTarget,
+      externalPermission: settings.externalPermission || 'workspace-write',
     };
-    const active = opts.stageUpdates || opts.efficientIO || opts.contextLimit > 0;
+    const active = opts.stageUpdates || opts.efficientIO || opts.contextLimit > 0 || Boolean(opts.externalOrchestratorTarget);
     if (!active) return () => {};
 
     const schema = caps.cascadeSchema;

@@ -8,7 +8,11 @@ import { emptyDir } from '../lib/fsutil.mjs';
 import { installShortcuts } from '../lib/shortcuts.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const FILES = ['plugin.json', 'LICENSE', 'NOTICE', 'sidecars/host/main.mjs', 'sidecars/host/sidecar.json', 'dist/renderer.js'];
+const FILES = [
+  'plugin.json', 'LICENSE', 'NOTICE', 'mcp_config.json',
+  'scripts/external-agent-mcp.mjs', 'skills/external-subagent/SKILL.md',
+  'sidecars/host/main.mjs', 'sidecars/host/sidecar.json', 'dist/renderer.js',
+];
 
 export async function main(argv, { runner, log = console.log, warn = console.error } = {}) {
   const homeIdx = argv.indexOf('--home');

@@ -107,3 +107,46 @@ test('requestConfigFeature mounts hooks, skips auto-commit, and restores cleanly
   assert.equal(scope.mockSegment, origSegment);
   assert.equal(service.sendUserCascadeMessage, origSend);
 });
+
+test('requestConfigFeature injects external orchestrator prompt section only in orchestrator mode', () => {
+  const scope = { mockResolve: (a) => ({ ...(a?.base || {}) }) };
+  const service = { sendUserCascadeMessage: (p) => p };
+
+  const un1 = requestConfigFeature.mount({
+    scope,
+    settings: {
+      stageUpdates: false,
+      efficientIO: false,
+      contextLimit: 0,
+      externalModels: true,
+      externalMode: 'orchestrator',
+      externalSubagents: true,
+      externalDefaultModel: 'prov_1::deepseek-chat',
+      externalPermission: 'workspace-write',
+    },
+    caps: { service, store: null, cascadeSchema: schema },
+  });
+  const cfg = scope.mockResolve({});
+  const sec = cfg.plannerConfig.promptSectionCustomizationConfig.appendPromptSections.find((s) => s.title === 'agy_lite_external_orchestrator');
+  assert.ok(sec);
+  assert.ok(sec.content.includes('prov_1::deepseek-chat'));
+  un1();
+
+  // Direct mode does not inject orchestrator rule
+  const un2 = requestConfigFeature.mount({
+    scope,
+    settings: {
+      stageUpdates: false,
+      efficientIO: false,
+      contextLimit: 0,
+      externalModels: true,
+      externalMode: 'direct',
+      externalSubagents: true,
+      externalDefaultModel: 'prov_1::deepseek-chat',
+    },
+    caps: { service, store: null, cascadeSchema: schema },
+  });
+  const cfg2 = scope.mockResolve({});
+  assert.equal(cfg2.plannerConfig, undefined);
+  un2();
+});

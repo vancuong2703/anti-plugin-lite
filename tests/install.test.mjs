@@ -60,7 +60,7 @@ test('install and uninstall against a temp home', () => {
     const inst = run('install.mjs');
     assert.equal(inst.status, 0, inst.stderr);
     assert.match(inst.stdout, /Đã cài Agy Lite 0\.1\.0\. Hãy mở lại Antigravity\./);
-    for (const f of ['plugin.json', 'dist/renderer.js', 'lib/paths.mjs', 'sidecars/host/main.mjs']) {
+    for (const f of ['plugin.json', 'mcp_config.json', 'scripts/external-agent-mcp.mjs', 'skills/external-subagent/SKILL.md', 'dist/renderer.js', 'lib/paths.mjs', 'sidecars/host/main.mjs']) {
       assert.ok(fs.existsSync(path.join(p.installDir, f)), f);
     }
     assert.ok(!fs.existsSync(path.join(p.installDir, 'tests')));

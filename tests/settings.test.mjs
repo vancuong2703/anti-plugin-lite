@@ -40,6 +40,10 @@ test('rejects invalid value', () => {
   assert.throws(() => store.set({ quota5hColor: '#22c55e;x' }), { message: 'INVALID_VALUE:quota5hColor' });
   assert.equal(store.set({ quotaPollSeconds: 60, quota5hColor: '#3b82f6' }).quota5hColor, '#3b82f6');
   assert.equal(store.get().quotaPollSeconds, 60);
+  assert.throws(() => store.set({ externalMode: 'bogus' }), { message: 'INVALID_VALUE:externalMode' });
+  assert.throws(() => store.set({ externalPermission: 'full-access' }), { message: 'INVALID_VALUE:externalPermission' });
+  assert.throws(() => store.set({ externalDefaultModel: 'no-separator' }), { message: 'INVALID_VALUE:externalDefaultModel' });
+  assert.equal(store.set({ externalMode: 'direct', externalDefaultModel: 'prov_1::gpt-4.1' }).externalMode, 'direct');
 });
 
 test('persists atomically', () => {
