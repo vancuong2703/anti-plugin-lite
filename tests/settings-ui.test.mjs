@@ -39,9 +39,10 @@ test('Phase 2 & 3 settings descriptions, feature registry, and EXPECTED_MOUNTED 
     assert.ok(by(key)?.description?.trim().length > 0, `${key} has non-empty description`);
   }
   const ids = FEATURES.map((f) => f.id);
-  for (const id of ['context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'external-model']) {
+  for (const id of ['context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'external-model', 'account-tracker']) {
     assert.ok(ids.includes(id), `FEATURES includes ${id}`);
   }
-  assert.equal(ids.length, 16);
+  for (const e of SETTINGS_UI) assert.ok(typeof e.labelEn === 'string' && e.labelEn.trim().length > 0, `${e.key} has labelEn`);
+  assert.equal(ids.length, 17);
   assert.deepEqual(ids, EXPECTED_MOUNTED);
 });

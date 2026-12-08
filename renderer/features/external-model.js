@@ -1,5 +1,6 @@
 // External API model quick-switcher (Mode 1: Direct External Chat 0 Agy quota, Mode 2: Orchestrator/Subagent)
 import { el, svgEl, injectStyle } from '../core/dom.js';
+import { getLang, tr } from '../core/i18n.js';
 import { currentConversationId } from '../core/conversation.js';
 import { flexAnchor } from './composer-bar.js';
 
@@ -258,12 +259,13 @@ function activeWorkspaceFromStore(store) {
 export const externalModelFeature = {
   id: 'external-model',
   settingKey: 'externalModels',
-  extraSettingKeys: ['externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
+  extraSettingKeys: ['language', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
   requires: [],
   mount(ctx) {
     const callRpc = (m, p) => (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc.call(m, p));
     const removeStyle = injectStyle('external-model', CSS);
     let settings = ctx.settings ?? {};
+    const L = () => getLang(settings);
     let providers = [];
     let popoverEl = null;
     let drawerEl = null;
@@ -291,14 +293,15 @@ export const externalModelFeature = {
     }, keyIcon(), labelSpan);
 
     function syncPill() {
+      const lang = L();
       const mode = settings.externalMode || 'native';
       const ref = settings.externalDefaultModel || '';
       const short = shortModelName(ref);
       pillEl.setAttribute('data-mode', mode);
       if (mode === 'direct') {
-        labelSpan.textContent = short ? `API trực tiếp · ${short}` : 'API trực tiếp';
+        labelSpan.textContent = short ? `${tr(lang, 'API trực tiếp', 'Direct API')} · ${short}` : tr(lang, 'API trực tiếp', 'Direct API');
       } else if (mode === 'orchestrator') {
-        labelSpan.textContent = short ? `Subagent · ${short}` : 'Subagent ngoài';
+        labelSpan.textContent = short ? `Subagent · ${short}` : tr(lang, 'Subagent ngoài', 'External Subagent');
       } else {
         labelSpan.textContent = 'API';
       }
@@ -345,13 +348,14 @@ export const externalModelFeature = {
       if (!popoverEl) return;
       popoverEl.textContent = '';
 
+      const lang = L();
       const mode = settings.externalMode || 'native';
       const currentRef = settings.externalDefaultModel || '';
 
       const modesBar = el('div', { class: 'agy-ext-modes' },
         [
-          ['native', 'Mặc định'],
-          ['direct', 'Trực tiếp'],
+          ['native', tr(lang, 'Mặc định', 'Default')],
+          ['direct', tr(lang, 'Trực tiếp', 'Direct')],
           ['orchestrator', 'Subagent'],
         ].map(([m, label]) => el('button', {
           type: 'button',
@@ -362,10 +366,10 @@ export const externalModelFeature = {
         }, label)));
 
       const modeHint = mode === 'direct'
-        ? 'Kiểu 1: Gửi thẳng tới API key ngoài (0 tốn quota Antigravity).'
+        ? tr(lang, 'Kiểu 1: Gửi thẳng tới API key ngoài (0 tốn quota Antigravity).', 'Mode 1: Send directly via external API key (0 Antigravity quota).')
         : mode === 'orchestrator'
-          ? 'Kiểu 2: Antigravity làm Orchestrator và giao việc cho model API ngoài.'
-          : 'Đang dùng model & quota Antigravity gốc.';
+          ? tr(lang, 'Kiểu 2: Antigravity làm Orchestrator và giao việc cho model API ngoài.', 'Mode 2: Antigravity orchestrates and delegates work to your external API model.')
+          : tr(lang, 'Đang dùng model & quota Antigravity gốc.', 'Using native Antigravity models & quota.');
 
       const searchInput = el('input', {
         type: 'text',

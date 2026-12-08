@@ -202,14 +202,14 @@ test('backdrop click closes; click inside dialog does not', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('nav shows 8 items, general selected with toggle and "Không có."', async () => {
+test('nav shows 9 items, general selected with toggle and "Không có."', async () => {
   const env = setup();
   const m = mountPanel(env, { registry: { registeredKeys: () => ['outline'], unavailable: () => [] }, version: '1.2.3' });
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     const items = navItems(panel);
-    assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'providers', 'stats', 'import']);
+    assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'accounts', 'providers', 'stats', 'import']);
     assert.deepEqual(items.filter((n) => n.attrs['aria-current'] === 'page').map((n) => n.attrs['data-agy-lite-nav']), ['general']);
     assert.ok(find(panel, '[aria-label="Đóng"]'));
     assert.ok(find(panel, '[data-agy-lite-search]'));
@@ -236,14 +236,14 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page shows exactly the 10 Giao diện rows; import shows placeholder', () => {
+test('ui page shows exactly the 11 Giao diện rows; import shows placeholder', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    assert.deepEqual(rowKeys(panel), ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
+    assert.deepEqual(rowKeys(panel), ['language', 'composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
     assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
@@ -314,14 +314,14 @@ test('search ignores diacritics, shows empty state, clears back; input node is k
     type('tieng viet');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
     assert.equal(title(panel), 'Kết quả tìm kiếm');
-    assert.deepEqual(rowKeys(panel), ['vietnamese']);
+    assert.deepEqual(rowKeys(panel), ['language', 'vietnamese']);
     type('zzzqq');
     assert.match(panel.textContent, /Không tìm thấy cài đặt nào\./);
     assert.deepEqual(rowKeys(panel), []);
     type('');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
     assert.equal(title(panel), 'Giao diện');
-    assert.equal(rowKeys(panel).length, 10);
+    assert.equal(rowKeys(panel).length, 11);
   } finally { m.un(); m.restore(); }
 });
 
@@ -563,5 +563,84 @@ test('providers page: lists providers, applies preset, tests, saves, and deletes
     find(panel, '[data-agy-lite-prov-del="prov_1"]').click();
     await tick(); await tick();
     assert.equal(find(panel, '[data-agy-lite-prov-del="prov_1"]'), null);
+  } finally { m.un(); m.restore(); }
+});
+
+test('accounts page displays active account, signed-out recovering/ready accounts, and language switch VI <-> EN', async () => {
+  const env = setup();
+  let cur = { enabled: true, language: 'vi', vietnamese: true, accountHistory: true };
+  let removed = false;
+  const reset4d = new Date(Date.now() + 4 * 86400_000).toISOString();
+  const rpc = {
+    call: async (method, params) => {
+      if (method === 'settings.set') {
+        env.last = [method, params];
+        cur = { ...cur, ...params.patch };
+        return cur;
+      }
+      if (method === 'accounts.list') {
+        return {
+          active: {
+            email: 'diangucvvvvv@gmail.com',
+            name: 'cuong',
+            planName: 'Pro',
+            status: 'active',
+            recoveryState: 'active',
+            groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', lastPercent: 77, projectedPercent: 77, resetAtIso: reset4d }] }],
+          },
+          readyCount: removed ? 0 : 1,
+          history: removed ? [] : [
+            {
+              email: 'ready@gmail.com',
+              planName: 'Pro',
+              status: 'signed_out',
+              recoveryState: 'ready',
+              isReady: true,
+              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 50, projectedPercent: 100, recovered: true }] }],
+            },
+            {
+              email: 'wait@gmail.com',
+              planName: 'Free',
+              status: 'signed_out',
+              recoveryState: 'recovering',
+              isReady: false,
+              fullReadyAtIso: reset4d,
+              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 40, projectedPercent: 40, recovered: false, resetAtIso: reset4d }] }],
+            },
+          ],
+        };
+      }
+      if (method === 'accounts.remove') { removed = true; return { ok: true, removed: true }; }
+      return { ok: true };
+    },
+  };
+  const m = mountPanel(env, { rpc, settings: cur });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+
+    // Switch language to English from General page -> patches both language:'en' and vietnamese:false
+    find(panel, '[data-agy-lite-setting="language"]').click();
+    const langPopup = find(env.body, '[data-agy-lite-select-popup="language"]');
+    assert.ok(langPopup);
+    find(langPopup, '[data-agy-lite-option="en"]').click();
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { language: 'en', vietnamese: false } }]);
+    assert.equal(title(panel), 'General');
+
+    // Open Accounts page in English
+    navBy(panel, 'accounts').click();
+    await tick(); await tick();
+    assert.equal(title(panel), 'Accounts');
+    assert.ok(find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]'));
+    assert.equal(find(panel, '[data-agy-lite-account-row="ready@gmail.com"]').attrs['data-agy-lite-account-status'], 'ready');
+    assert.equal(find(panel, '[data-agy-lite-account-row="wait@gmail.com"]').attrs['data-agy-lite-account-status'], 'recovering');
+    assert.match(panel.textContent, /Ready/);
+    assert.match(panel.textContent, /Recovering/);
+
+    // Remove account
+    find(panel, '[data-agy-lite-account-del="ready@gmail.com"]').click();
+    await tick(); await tick();
+    assert.equal(find(panel, '[data-agy-lite-account-row="ready@gmail.com"]'), null);
   } finally { m.un(); m.restore(); }
 });

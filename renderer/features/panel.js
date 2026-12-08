@@ -1,8 +1,10 @@
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { createSelectController } from '../core/select.js';
-import { SETTINGS_UI } from '../settings-ui.js';
+import { getLang, tr, fmtDateTime } from '../core/i18n.js';
+import { SETTINGS_UI, localizeGroup, localizeSetting } from '../settings-ui.js';
 import { formatTokens } from '../core/format.js';
 import { navigateToConversation } from '../core/navigate.js';
+import { fmtCountdown, fmtReset } from './quota.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -57,18 +59,19 @@ const CSS = `
 `;
 
 const NAV_GROUPS = [
-  ['Agy Lite', [['general', 'Chung'], ['ui', 'Giao diện'], ['data', 'Dữ liệu'], ['agent', 'Agent'], ['conversation', 'Hội thoại']]],
-  ['Công cụ', [['providers', 'Nhà cung cấp API'], ['stats', 'Thống kê'], ['import', 'Nhập hội thoại']]],
+  ['Agy Lite', 'Agy Lite', [['general', 'Chung', 'General'], ['ui', 'Giao diện', 'Interface'], ['data', 'Dữ liệu', 'Data'], ['agent', 'Agent', 'Agent'], ['conversation', 'Hội thoại', 'Conversations']]],
+  ['Công cụ', 'Tools', [['accounts', 'Tài khoản', 'Accounts'], ['providers', 'Nhà cung cấp API', 'API Providers'], ['stats', 'Thống kê', 'Statistics'], ['import', 'Nhập hội thoại', 'Import']]],
 ];
 const PAGES = {
-  general: ['Chung', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.'],
-  ui: ['Giao diện', 'Thanh chỉ báo, mục lục, ngôn ngữ, thời lượng lượt và bố cục.', 'Giao diện'],
-  data: ['Dữ liệu', 'Thống kê, tìm kiếm và xuất dữ liệu hội thoại.', 'Dữ liệu'],
-  agent: ['Agent', 'Cách agent làm việc, giới hạn context và model API ngoài.', 'Agent'],
-  conversation: ['Hội thoại', 'Phân nhánh, sửa tin nhắn, menu file và nhập hội thoại.', 'Hội thoại'],
-  providers: ['Nhà cung cấp API', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
-  stats: ['Thống kê', 'Thống kê token theo hội thoại và toàn bộ.'],
-  import: ['Nhập hội thoại', 'Nhập hội thoại từ Claude Code và ChatGPT.'],
+  general: ['Chung', 'General', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.', 'Enable or disable Agy Lite and inspect feature status.'],
+  ui: ['Giao diện', 'Interface', 'Ngôn ngữ, thanh chỉ báo, mục lục, thời lượng lượt và bố cục.', 'Language, composer bar, outline, turn timing, and layout.', 'Giao diện'],
+  data: ['Dữ liệu', 'Data', 'Thống kê, lịch sử tài khoản, tìm kiếm và xuất dữ liệu hội thoại.', 'Token stats, account history, search, and conversation export.', 'Dữ liệu'],
+  agent: ['Agent', 'Agent', 'Cách agent làm việc, giới hạn context và model API ngoài.', 'Agent behavior, context limit, and external API models.', 'Agent'],
+  conversation: ['Hội thoại', 'Conversations', 'Phân nhánh, sửa tin nhắn, menu file và nhập hội thoại.', 'Branching, inline edit, file menu, and import.', 'Hội thoại'],
+  accounts: ['Tài khoản', 'Accounts', 'Tài khoản đang đăng nhập, quota hiện tại và dự đoán hồi 100% quota của các tài khoản đã đăng xuất.', 'Current signed-in account, live quota, and 100% recovery prediction for signed-out accounts.'],
+  providers: ['Nhà cung cấp API', 'API Providers', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…', 'Attach external API keys for OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
+  stats: ['Thống kê', 'Statistics', 'Thống kê token theo hội thoại và toàn bộ.', 'Token usage per conversation and overall.'],
+  import: ['Nhập hội thoại', 'Import conversations', 'Nhập hội thoại từ Claude Code và ChatGPT.', 'Import conversations from Claude Code and ChatGPT.'],
 };
 
 const PROTOCOL_OPTIONS = [
@@ -110,6 +113,10 @@ export function createPanelFeature() {
       let provState = { status: 'idle', providers: [], presets: [], err: '', notice: '' };
       let provSeq = 0;
       let provForm = null; // { id, name, protocol, baseUrl, apiKey, showKey, modelsText, fetchedModels, busy, msg, msgTone }
+      let accState = { status: 'idle', active: null, history: [], readyCount: 0, err: '' };
+      let accSeq = 0;
+      let accTimer = null;
+      const L = () => getLang(settings);
       const selectCtl = createSelectController();
       const removeStyle = injectStyle('panel', CSS);
 
@@ -157,11 +164,14 @@ export function createPanelFeature() {
 
       async function change(patch) {
         error = '';
+        const finalPatch = ('language' in patch && !('vietnamese' in patch))
+          ? { ...patch, vietnamese: patch.language === 'vi' }
+          : patch;
         try {
-          settings = await rpc.call('settings.set', { patch });
+          settings = await rpc.call('settings.set', { patch: finalPatch });
           applySettings?.(settings);
         } catch (e) {
-          error = `Lỗi: ${e?.message ?? e}`;
+          error = `${tr(L(), 'Lỗi', 'Error')}: ${e?.message ?? e}`;
         }
         render();
       }
@@ -212,10 +222,12 @@ export function createPanelFeature() {
           }));
       }
 
-      function settingRow(s) {
+      function settingRow(raw) {
+        const lang = L();
+        const s = localizeSetting(raw, lang);
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
-        const missing = !known.has(s.key);
+        const missing = s.key !== 'language' && !known.has(s.key);
         const dep = s.dependsOn && !settings[s.dependsOn];
         const off = !on || missing || dep;
         const ctl = (labelId, descId) => (s.kind === 'select'
@@ -233,9 +245,9 @@ export function createPanelFeature() {
             : s.kind === 'model-ref'
               ? el('div', { class: 'flex items-center gap-2' },
                   el('span', { class: 'text-sm text-secondary-foreground truncate max-w-[180px]', 'data-agy-lite-setting': s.key }, formatModelRefLabel(settings[s.key])),
-                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; loadProviders(); render(); } }, 'Chọn…'))
+                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; loadProviders(); render(); } }, tr(lang, 'Chọn…', 'Choose…')))
               : switchCtl(s, off, labelId, descId));
-        return rowEl(s.label + (missing ? ' (chưa có)' : ''), s.description, ctl, { off, id: s.key });
+        return rowEl(s.label + (missing ? tr(lang, ' (chưa có)', ' (unavailable)') : ''), s.description, ctl, { off, id: s.key });
       }
 
       function formatModelRefLabel(ref) {
@@ -589,67 +601,282 @@ export function createPanelFeature() {
         return s?.summary || s?.annotations?.title || id.slice(0, 8);
       }
 
+      function loadAccounts() {
+        const seq = ++accSeq;
+        accState = { ...accState, status: 'loading', err: '' };
+        let req;
+        try { req = Promise.resolve(rpc.call('accounts.list', {})); } catch (e) { req = Promise.reject(e); }
+        req.then((data) => {
+          if (seq !== accSeq) return;
+          accState = {
+            status: 'done',
+            active: data?.active ?? null,
+            history: Array.isArray(data?.history) ? data.history : [],
+            readyCount: Number(data?.readyCount) || 0,
+            err: '',
+          };
+          render();
+        }, (e) => {
+          if (seq !== accSeq) return;
+          accState = { ...accState, status: 'error', err: String(e?.message ?? e) };
+          render();
+        });
+      }
+
+      function stopAccountsTimer() {
+        if (accTimer) { clearInterval(accTimer); accTimer = null; }
+      }
+
+      function syncAccountsTimer() {
+        if (overlay && page === 'accounts') {
+          if (!accTimer) {
+            accTimer = setInterval(() => {
+              if (overlay && page === 'accounts') loadAccounts();
+              else stopAccountsTimer();
+            }, 30000);
+          }
+        } else {
+          stopAccountsTimer();
+        }
+      }
+
+      function renderQuotaGroups(groups, { signedOut = false, lang = 'vi' } = {}) {
+        const now = Date.now();
+        if (!Array.isArray(groups) || !groups.length) {
+          return [el('div', { class: 'text-xs text-muted-foreground' }, tr(lang, 'Chưa có dữ liệu quota.', 'No quota data yet.'))];
+        }
+        return groups.map((g) => el('div', { class: 'flex flex-col gap-1.5 pt-1.5 border-t border-border' },
+          el('div', { class: 'text-xs font-medium text-foreground' }, g.name),
+          ...(g.buckets || []).map((b) => {
+            const winLabel = b.window === 'weekly' ? tr(lang, 'Tuần', 'Weekly') : tr(lang, '5 giờ', '5h');
+            const pct = signedOut ? (b.projectedPercent ?? b.lastPercent ?? 0) : (b.lastPercent ?? Math.round((b.remaining ?? 0) * 100));
+            const cd = b.resetAtIso ? fmtCountdown(b.resetAtIso, now, lang) : '';
+            const clk = b.resetAtIso ? fmtReset(b.resetAtIso) : '';
+            let detail = '';
+            if (signedOut) {
+              if (b.recovered && (b.lastPercent ?? 100) < 100) {
+                detail = tr(lang, `Đã hồi đầy (từ ${b.lastPercent}%)`, `Recovered (from ${b.lastPercent}%)`);
+              } else if (b.recovered) {
+                detail = tr(lang, 'Sẵn sàng 100%', 'Ready 100%');
+              } else if (cd && clk) {
+                detail = tr(lang, `còn ${cd} → 100% lúc ${clk}`, `${cd} left → 100% at ${clk}`);
+              } else if (cd) {
+                detail = tr(lang, `còn ${cd}`, `${cd} left`);
+              }
+            } else {
+              if (cd && clk) detail = tr(lang, `còn ${cd} · ${clk}`, `${cd} left · ${clk}`);
+              else if (cd) detail = tr(lang, `còn ${cd}`, `${cd} left`);
+              else if (pct >= 100) detail = tr(lang, 'Đầy', 'Full');
+            }
+            const barColor = (signedOut && b.recovered) ? '#22c55e' : (b.window === 'weekly' ? (settings.quotaWeekColor || '#22c55e') : (settings.quota5hColor || '#22c55e'));
+            return el('div', { class: 'flex flex-col gap-1 tabular-nums' },
+              el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
+                el('span', { class: 'text-muted-foreground shrink-0' }, winLabel),
+                el('span', { class: 'flex items-center gap-1.5 min-w-0' },
+                  detail ? el('span', { class: 'text-muted-foreground truncate' }, detail) : null,
+                  el('span', { class: 'font-medium text-foreground shrink-0' }, `${pct}%`))),
+              el('div', { class: 'h-1.5 w-full overflow-hidden rounded-full bg-muted' },
+                el('div', { class: 'h-full rounded-full', style: `width:${pct}%;background:${barColor}` })));
+          })));
+      }
+
+      function accountsBody() {
+        const lang = L();
+        const now = Date.now();
+        const out = [
+          el('div', { class: 'flex items-center justify-between gap-2' },
+            el('span', { class: 'text-sm text-muted-foreground' }, tr(
+              lang,
+              'Tự động lưu tài khoản đang dùng và dự đoán thời gian hồi 100% quota khi đã đăng xuất.',
+              'Automatically tracks signed-in accounts and predicts 100% quota recovery while signed out.',
+            )),
+            el('button', {
+              type: 'button',
+              class: C.btn,
+              'data-agy-lite-accounts-refresh': true,
+              onclick: () => {
+                try {
+                  const Ev = globalThis.CustomEvent;
+                  if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:accounts-refresh'));
+                } catch { /* ignore */ }
+                loadAccounts();
+              },
+            }, tr(lang, 'Cập nhật ngay', 'Refresh'))),
+        ];
+
+        if (accState.err) {
+          out.push(muted(`${tr(lang, 'Lỗi', 'Error')}: ${accState.err}`));
+          return out;
+        }
+        if (accState.status === 'loading' && !accState.active && !accState.history.length) {
+          out.push(muted(tr(lang, 'Đang tải…', 'Loading…')));
+          return out;
+        }
+
+        // Current signed-in account
+        const act = accState.active;
+        const activeCard = act
+          ? [el('div', { class: 'p-3 flex flex-col gap-2', 'data-agy-lite-account-active': act.email },
+              el('div', { class: 'flex items-center justify-between gap-2' },
+                el('div', { class: 'flex flex-col min-w-0' },
+                  el('div', { class: 'flex items-center gap-2 min-w-0' },
+                    el('span', { class: 'font-medium truncate' }, act.email),
+                    act.planName ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground shrink-0' }, act.planName) : null,
+                    el('span', {
+                      class: 'text-xs px-1.5 py-0.5 rounded shrink-0',
+                      style: 'background:rgba(34,197,94,0.16);color:#22c55e;',
+                    }, tr(lang, 'Đang dùng', 'Active'))),
+                  act.name ? el('span', { class: 'text-xs text-muted-foreground truncate' }, act.name) : null),
+                act.quotaUpdatedAt ? el('span', { class: 'text-xs text-muted-foreground shrink-0' }, `${tr(lang, 'Cập nhật', 'Updated')} ${fmtDateTime(act.quotaUpdatedAt)}`) : null),
+              ...renderQuotaGroups(act.groups, { signedOut: false, lang }))]
+          : [textRow(tr(lang, 'Chưa đăng nhập tài khoản nào.', 'No account currently signed in.'), 0)];
+        out.push(section(tr(lang, 'Tài khoản hiện tại', 'Current account'), activeCard));
+
+        // Signed-out account history with recovery prediction
+        const histTitle = accState.readyCount > 0
+          ? tr(lang, `Lịch sử đã đăng xuất (${accState.readyCount} sẵn sàng)`, `Signed-out history (${accState.readyCount} ready)`)
+          : tr(lang, 'Lịch sử tài khoản đã đăng xuất', 'Signed-out account history');
+
+        const histRows = accState.history.length
+          ? accState.history.map((a) => {
+              const isReady = a.recoveryState === 'ready';
+              const isRecovering = a.recoveryState === 'recovering';
+              const fullCd = a.fullReadyAtIso ? fmtCountdown(a.fullReadyAtIso, now, lang) : '';
+              const fullClk = a.fullReadyAtIso ? fmtReset(a.fullReadyAtIso) : '';
+              const summaryLine = isReady
+                ? tr(lang, 'Đã hồi 100% quota — sẵn sàng sử dụng lại.', '100% quota recovered — ready to use.')
+                : isRecovering
+                  ? tr(lang, `Dự đoán hồi 100% sau ${fullCd} (lúc ${fullClk}) nếu không dùng.`, `Estimated 100% recovery in ${fullCd} (at ${fullClk}) while unused.`)
+                  : tr(lang, 'Chưa có mốc reset quota.', 'No quota reset timestamp recorded.');
+
+              return el('div', {
+                class: 'p-3 flex flex-col gap-2',
+                'data-agy-lite-account-row': a.email,
+                'data-agy-lite-account-status': a.recoveryState,
+              },
+              el('div', { class: 'flex items-start justify-between gap-2' },
+                el('div', { class: 'flex flex-col gap-0.5 min-w-0' },
+                  el('div', { class: 'flex items-center flex-wrap gap-1.5 min-w-0' },
+                    el('span', { class: 'font-medium truncate' }, a.email),
+                    a.planName ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground' }, a.planName) : null,
+                    el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-muted-foreground' }, tr(lang, 'Đã đăng xuất', 'Signed out')),
+                    isReady
+                      ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded font-medium', style: 'background:rgba(34,197,94,0.16);color:#22c55e;' }, tr(lang, 'Sẵn sàng', 'Ready'))
+                      : isRecovering
+                        ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded font-medium', style: 'background:rgba(245,158,11,0.18);color:#f59e0b;' }, tr(lang, 'Đang hồi', 'Recovering'))
+                        : null),
+                  el('span', { class: 'text-xs text-muted-foreground' }, summaryLine),
+                  a.signedOutAt ? el('span', { class: 'text-[11px] text-muted-foreground' }, `${tr(lang, 'Đăng xuất lúc', 'Signed out at')} ${fmtDateTime(a.signedOutAt)}`) : null),
+                el('button', {
+                  type: 'button',
+                  class: C.btn,
+                  'data-agy-lite-account-del': a.email,
+                  onclick: async () => {
+                    await rpc.call('accounts.remove', { email: a.email });
+                    loadAccounts();
+                  },
+                }, tr(lang, 'Xóa', 'Remove'))),
+              ...renderQuotaGroups(a.groups, { signedOut: true, lang }));
+            })
+          : [textRow(tr(lang, 'Chưa có tài khoản đã đăng xuất nào được lưu.', 'No signed-out accounts recorded yet.'), 0)];
+
+        out.push(section(histTitle, histRows));
+        return out;
+      }
+
       function statsBody() {
-        if (!settings.tokenStats) return [muted('Thống kê token đang tắt.')];
+        const lang = L();
+        if (!settings.tokenStats) return [muted(tr(lang, 'Thống kê token đang tắt.', 'Token statistics are disabled.'))];
+        const ranges = lang === 'en' ? [['today', 'Today'], ['7d', '7 days'], ['all', 'All time']] : RANGES;
         const picker = el('div', { class: 'flex items-center gap-1', 'data-agy-lite-ranges': true },
-          RANGES.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
+          ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
             class: `px-2.5 py-1 rounded-md text-sm cursor-pointer border-none ${v === statsRange ? 'bg-secondary text-foreground' : 'bg-transparent text-muted-foreground hover:text-foreground'}`,
             onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
         const out = [picker];
-        if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted('Đang quét…')); return out; }
-        if (stats.status === 'error') { out.push(muted(`Lỗi: ${stats.err}`)); return out; }
+        if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted(tr(lang, 'Đang quét…', 'Scanning…'))); return out; }
+        if (stats.status === 'error') { out.push(muted(`${tr(lang, 'Lỗi', 'Error')}: ${stats.err}`)); return out; }
         const d = stats.data ?? {};
         const t = d.totals ?? {};
-        out.push(section('Tổng', [
-          ['Đầu vào', formatTokens(t.input)], ['Đầu ra', formatTokens(t.output)], ['Cache', formatTokens(t.cacheRead)],
-          ['Tổng', formatTokens(t.total)], ['Số request', String(t.requests ?? 0)],
+        out.push(section(tr(lang, 'Tổng', 'Totals'), [
+          [tr(lang, 'Đầu vào', 'Input'), formatTokens(t.input)],
+          [tr(lang, 'Đầu ra', 'Output'), formatTokens(t.output)],
+          ['Cache', formatTokens(t.cacheRead)],
+          [tr(lang, 'Tổng', 'Total'), formatTokens(t.total)],
+          [tr(lang, 'Số request', 'Requests'), String(t.requests ?? 0)],
         ].map(([l, v], i) => rowEl(l, '', el('span', { class: 'text-secondary-foreground' }, v), { id: `st${i}` }))));
         const convs = (d.conversations ?? []).slice(0, 10);
-        out.push(section('Tốn nhiều token nhất', convs.length
+        out.push(section(tr(lang, 'Tốn nhiều token nhất', 'Top token conversations'), convs.length
           ? convs.map((c, i) => el('div', { 'data-agy-lite-conv': c.id, class: 'cursor-pointer hover:bg-secondary', onclick: () => { close(); navigateToConversation(ctx.caps?.router ?? null, c.id); } },
               rowEl(convTitle(c.id), '', el('span', { class: 'text-secondary-foreground' }, formatTokens(c.total)), { id: `sc${i}` })))
-          : [textRow('Không có.', 0)]));
-        out.push(el('div', { class: 'text-sm text-muted-foreground' }, `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}`));
+          : [textRow(tr(lang, 'Không có.', 'None.'), 0)]));
+        out.push(el('div', { class: 'text-sm text-muted-foreground' }, tr(
+          lang,
+          `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}`,
+          `Scanned ${d.scanned ?? 0} conversations${d.partial ? ' (partial)' : ''}`,
+        )));
         return out;
       }
 
       function pageBody() {
+        const lang = L();
         const def = PAGES[page];
         if (page === 'stats') return statsBody();
         if (page === 'providers') return providersBody();
+        if (page === 'accounts') return accountsBody();
         if (page === 'general') {
           const on = !!settings.enabled;
           const version = ctx.version ?? globalThis.__agyLite?.version;
           const un = registry?.unavailable?.() ?? [];
+          const langDef = SETTINGS_UI.find((x) => x.key === 'language');
           return [
-            section('Agy Lite', [rowEl(on ? 'Agy Lite đang bật' : 'Agy Lite đang tắt', version != null ? `Phiên bản ${version}` : '',
-              el('button', { type: 'button', class: C.btn, 'data-agy-lite-toggle': true, onclick: () => change({ enabled: !on }) }, on ? 'Tắt Agy Lite' : 'Bật Agy Lite'), { id: 'master' })]),
-            section('Không khả dụng', un.length
-              ? un.map((u, i) => textRow(`${u.id}: thiếu ${u.missing.join(', ')}`, i))
-              : [textRow('Không có.', 0)]),
+            section('Agy Lite', [
+              rowEl(
+                on ? tr(lang, 'Agy Lite đang bật', 'Agy Lite is enabled') : tr(lang, 'Agy Lite đang tắt', 'Agy Lite is disabled'),
+                version != null ? `${tr(lang, 'Phiên bản', 'Version')} ${version}` : '',
+                el('button', { type: 'button', class: C.btn, 'data-agy-lite-toggle': true, onclick: () => change({ enabled: !on }) }, on ? tr(lang, 'Tắt Agy Lite', 'Disable Agy Lite') : tr(lang, 'Bật Agy Lite', 'Enable Agy Lite')),
+                { id: 'master' },
+              ),
+              langDef ? settingRow(langDef) : null,
+            ].filter(Boolean)),
+            section(tr(lang, 'Không khả dụng', 'Unavailable'), un.length
+              ? un.map((u, i) => textRow(`${u.id}: ${tr(lang, 'thiếu', 'missing')} ${u.missing.join(', ')}`, i))
+              : [textRow(tr(lang, 'Không có.', 'None.'), 0)]),
           ];
         }
-        if (def[2]) return [section(def[2], SETTINGS_UI.filter((s) => s.group === def[2]).map(settingRow))];
-        return [muted('Sẽ có ở bản tiếp theo.')];
+        if (def[4]) return [section(localizeGroup(def[4], lang), SETTINGS_UI.filter((s) => s.group === def[4]).map(settingRow))];
+        return [muted(tr(lang, 'Sẽ có ở bản tiếp theo.', 'Coming in a future update.'))];
       }
 
       function searchBody() {
+        const lang = L();
         const q = fold(query.trim());
-        const hits = SETTINGS_UI.filter((s) => fold(s.label).includes(q) || fold(s.description).includes(q));
+        const hits = SETTINGS_UI.filter((s) => {
+          const loc = localizeSetting(s, lang);
+          return fold(loc.label).includes(q) || fold(loc.description).includes(q) || fold(s.label).includes(q);
+        });
         const out = [];
         let group = null;
         let rows = [];
-        const flush = () => { if (rows.length) out.push(section(group, rows)); rows = []; };
+        const flush = () => { if (rows.length) out.push(section(localizeGroup(group, lang), rows)); rows = []; };
         for (const s of hits) { if (s.group !== group) { flush(); group = s.group; } rows.push(settingRow(s)); }
         flush();
-        return out.length ? out : [muted('Không tìm thấy cài đặt nào.')];
+        return out.length ? out : [muted(tr(lang, 'Không tìm thấy cài đặt nào.', 'No matching settings found.'))];
       }
 
       function navItem(id, label) {
         const sel = id === page;
         const n = el('div', { class: 'relative group/nav-item mx-2' },
           el('button', { type: 'button', 'data-agy-lite-nav': id, 'aria-current': sel ? 'page' : null, class: sel ? C.navSel : C.navUns,
-            onclick: () => { page = id; query = ''; searchEl.value = ''; if (id === 'stats') loadStats(); if (id === 'providers') loadProviders(); render(); } },
+            onclick: () => {
+              page = id;
+              query = '';
+              searchEl.value = '';
+              if (id === 'stats') loadStats();
+              if (id === 'providers') loadProviders();
+              if (id === 'accounts') loadAccounts();
+              syncAccountsTimer();
+              render();
+            } },
           el('span', { class: sel ? C.navSelSpan : C.navUnsSpan }, label)));
         return n;
       }
@@ -660,18 +887,27 @@ export function createPanelFeature() {
       }
 
       function navNodes() {
-        return NAV_GROUPS.flatMap(([g, items], gi) => [
-          el('div', { class: gi ? 'px-4 mt-2' : 'px-4' }, el(gi ? 'h2' : 'h1', { class: C.navGroup }, g)),
-          el('div', { class: 'flex flex-col gap-0.5' }, items.map(([id, label]) => navItem(id, label))),
+        const lang = L();
+        return NAV_GROUPS.flatMap(([gVi, gEn, items], gi) => [
+          el('div', { class: gi ? 'px-4 mt-2' : 'px-4' }, el(gi ? 'h2' : 'h1', { class: C.navGroup }, tr(lang, gVi, gEn))),
+          el('div', { class: 'flex flex-col gap-0.5' }, items.map(([id, lVi, lEn]) => navItem(id, tr(lang, lVi, lEn)))),
         ]);
       }
 
       function render() {
         if (!overlay) return;
+        const lang = L();
         selectCtl.close();
         renderNav();
+        if (searchEl) {
+          const ph = tr(lang, 'Tìm cài đặt', 'Search settings');
+          searchEl.setAttribute('placeholder', ph);
+          searchEl.setAttribute('aria-label', ph);
+        }
         const searching = query.trim() !== '';
-        const [title, sub] = searching ? ['Kết quả tìm kiếm', ''] : PAGES[page];
+        const def = PAGES[page];
+        const title = searching ? tr(lang, 'Kết quả tìm kiếm', 'Search results') : tr(lang, def[0], def[1]);
+        const sub = searching ? '' : tr(lang, def[2], def[3]);
         contentEl.replaceChildren(...[
           el('div', { class: 'flex flex-col gap-2 w-full mb-2 bg-transparent' },
             el('div', { class: 'flex justify-between items-start gap-4 w-full bg-transparent pr-8 lg:pr-0' },
@@ -683,10 +919,12 @@ export function createPanelFeature() {
       }
 
       function close() {
+        stopAccountsTimer();
         selectCtl.close();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
         statsSeq++;
+        accSeq++;
         overlay?.remove();
         overlay = null;
         contentEl = null;
@@ -703,13 +941,16 @@ export function createPanelFeature() {
             if (searchEl) searchEl.value = '';
             if (page === 'stats') loadStats();
             if (page === 'providers') loadProviders();
+            if (page === 'accounts') loadAccounts();
+            syncAccountsTimer();
             render();
           }
           return;
         }
         query = '';
         page = PAGES[initialPage] ? initialPage : 'general';
-        searchEl = el('input', { type: 'text', class: C.search, placeholder: 'Tìm cài đặt', 'aria-label': 'Tìm cài đặt', 'data-agy-lite-search': true,
+        const lang = L();
+        searchEl = el('input', { type: 'text', class: C.search, placeholder: tr(lang, 'Tìm cài đặt', 'Search settings'), 'aria-label': tr(lang, 'Tìm cài đặt', 'Search settings'), 'data-agy-lite-search': true,
           oninput: (ev) => { query = ev.target.value ?? ''; render(); } });
         const version = ctx.version ?? globalThis.__agyLite?.version;
         navEl = el('div', { class: 'flex-1 flex flex-col gap-1 pb-3 overflow-y-auto' });
@@ -734,7 +975,7 @@ export function createPanelFeature() {
                         el('div', { class: 'grow w-full' },
                           el('div', { class: 'w-full bg-transparent h-full overflow-y-auto' }, contentEl))))))))));
         const dialog = el('div', { class: C.dialog, role: 'dialog', 'aria-label': 'Agy Lite', 'aria-modal': 'true' },
-          el('button', { type: 'button', class: C.close, 'aria-label': 'Đóng', onclick: close }, closeIcon()),
+          el('button', { type: 'button', class: C.close, 'aria-label': tr(lang, 'Đóng', 'Close'), onclick: close }, closeIcon()),
           body);
         overlay = el('div', { class: C.backdrop, style: 'app-region: no-drag;', 'data-agy-lite-panel': true, onclick: (ev) => { if (ev.target === overlay) close(); } }, dialog);
         openPath = pathname();
@@ -747,6 +988,8 @@ export function createPanelFeature() {
         document.body.append(overlay);
         if (page === 'stats') loadStats();
         if (page === 'providers') loadProviders();
+        if (page === 'accounts') loadAccounts();
+        syncAccountsTimer();
         render();
         syncEntry();
       }
@@ -754,12 +997,15 @@ export function createPanelFeature() {
       function toggle() { if (overlay) close(); else open('general'); }
 
       const onOpenEvent = (ev) => { open(ev?.detail?.page || 'general'); };
+      const onAccountsSynced = () => { if (overlay && page === 'accounts') loadAccounts(); };
       document.addEventListener?.('agy-lite:open-panel', onOpenEvent);
+      document.addEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
 
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);
       return () => {
         document.removeEventListener?.('agy-lite:open-panel', onOpenEvent);
+        document.removeEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
         unsub();
         close();
         document.querySelector(ENTRY)?.remove();

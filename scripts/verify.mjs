@@ -20,6 +20,7 @@ export const EXPECTED_MOUNTED = [
   'file-menu',
   'running-group',
   'external-model',
+  'account-tracker',
 ];
 
 export const VERIFY_EXPRESSION = `(() => {

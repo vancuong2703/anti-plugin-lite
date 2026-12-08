@@ -1,4 +1,5 @@
 import { el, injectStyle } from '../core/dom.js';
+import { getLang, tr } from '../core/i18n.js';
 import { pickQuotaBuckets, barModel, quotaGroupsModel, fmtPollInterval } from './quota.js';
 
 const TRIGGER = '.surface-composer-card [data-testid="model-selector-trigger"]';
@@ -69,10 +70,11 @@ export function flexAnchor(trigger, getDisplay = (n) => getComputedStyle(n).disp
 export const composerBarFeature = {
   id: 'composer-bar',
   settingKey: 'composerBar',
-  extraSettingKeys: ['quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'],
+  extraSettingKeys: ['language', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'],
   requires: ['service'],
   mount(ctx) {
     const service = ctx.caps.service;
+    const lang = getLang(ctx.settings);
     const pollSec = Number(ctx.settings?.quotaPollSeconds) || DEFAULT_POLL_SECONDS;
     const pollTicks = Math.max(1, Math.round(pollSec / 2));
     const c5h = safeColor(ctx.settings?.quota5hColor);
@@ -113,7 +115,7 @@ export const composerBarFeature = {
     }
 
     function render() {
-      const items = barModel({ quota, state });
+      const items = barModel({ quota, state, lang });
       const k = items.map((i) => i.kind).join(',');
       if (k !== kinds) { kinds = k; rebuild(items); }
       for (const it of items) {
@@ -138,10 +140,10 @@ export const composerBarFeature = {
     }
 
     function resetLabel(b) {
-      if (b.countdown && b.resetClock) return `còn ${b.countdown} · ${b.resetClock}`;
-      if (b.countdown) return `còn ${b.countdown}`;
-      if (b.resetClock) return `reset lúc ${b.resetClock}`;
-      return b.percent >= 100 ? 'Đầy' : '';
+      if (b.countdown && b.resetClock) return lang === 'en' ? `${b.countdown} left · ${b.resetClock}` : `còn ${b.countdown} · ${b.resetClock}`;
+      if (b.countdown) return lang === 'en' ? `${b.countdown} left` : `còn ${b.countdown}`;
+      if (b.resetClock) return lang === 'en' ? `resets at ${b.resetClock}` : `reset lúc ${b.resetClock}`;
+      return b.percent >= 100 ? tr(lang, 'Đầy', 'Full') : '';
     }
 
     function renderPopover() {
@@ -153,14 +155,14 @@ export const composerBarFeature = {
         disabled: inflight,
         class: 'text-xs text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50',
         onclick: () => { if (!inflight) poll(true); },
-      }, inflight ? 'Đang cập nhật…' : 'Làm mới');
+      }, inflight ? tr(lang, 'Đang cập nhật…', 'Updating…') : tr(lang, 'Làm mới', 'Refresh'));
       pop.append(el('div', { class: 'flex items-center justify-between gap-2 px-1' },
-        el('span', { class: 'text-sm font-medium' }, 'Hạn mức sử dụng'),
+        el('span', { class: 'text-sm font-medium' }, tr(lang, 'Hạn mức sử dụng', 'Usage quota')),
         refreshBtn));
 
-      const groups = quotaGroupsModel(summary, modelLabel);
+      const groups = quotaGroupsModel(summary, modelLabel, Date.now(), lang);
       if (!groups.length) {
-        pop.append(el('div', { class: 'px-1 py-1 text-sm text-muted-foreground' }, inflight ? 'Đang tải…' : 'Chưa có dữ liệu hạn mức.'));
+        pop.append(el('div', { class: 'px-1 py-1 text-sm text-muted-foreground' }, inflight ? tr(lang, 'Đang tải…', 'Loading…') : tr(lang, 'Chưa có dữ liệu hạn mức.', 'No quota data yet.')));
       } else {
         for (const g of groups) {
           const box = el('div', { class: 'border-t border-border pt-1.5 px-1 flex flex-col gap-1.5' },
@@ -182,7 +184,23 @@ export const composerBarFeature = {
           pop.append(box);
         }
       }
-      pop.append(el('div', { class: 'border-t border-border pt-1 px-1 text-xs text-muted-foreground' }, `Tự động cập nhật mỗi ${fmtPollInterval(pollSec)}`));
+      const curEmail = ctx.caps?.store?.getState?.()?.userStatus?.email || '';
+      pop.append(el('div', { class: 'border-t border-border pt-1 px-1 flex items-center justify-between gap-2 text-xs text-muted-foreground' },
+        el('span', { class: 'truncate' }, curEmail || tr(lang, `Tự động cập nhật mỗi ${fmtPollInterval(pollSec, lang)}`, `Auto-refresh every ${fmtPollInterval(pollSec, lang)}`)),
+        el('button', {
+          type: 'button',
+          class: 'text-xs text-muted-foreground hover:text-foreground cursor-pointer shrink-0',
+          onclick: () => {
+            closePopover();
+            try {
+              const Ev = globalThis.CustomEvent;
+              if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:open-panel', { detail: { page: 'accounts' } }));
+            } catch { /* ignore */ }
+          },
+        }, tr(lang, 'Tài khoản…', 'Accounts…'))));
+      if (curEmail) {
+        pop.append(el('div', { class: 'px-1 text-[11px] text-muted-foreground' }, tr(lang, `Tự động cập nhật mỗi ${fmtPollInterval(pollSec, lang)}`, `Auto-refresh every ${fmtPollInterval(pollSec, lang)}`)));
+      }
       positionPopover();
     }
 
@@ -246,6 +264,10 @@ export const composerBarFeature = {
         wait = pollTicks;
         recomputeQuota();
         render();
+        try {
+          const Ev = globalThis.CustomEvent;
+          if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:quota-updated', { detail: { summary: s } }));
+        } catch { /* ignore */ }
       }, () => {
         if (!disposed) wait = RETRY_TICKS;
       }).finally(() => {
