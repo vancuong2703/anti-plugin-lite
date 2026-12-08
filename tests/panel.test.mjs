@@ -163,6 +163,8 @@ const navItems = (panel) => walk(panel).filter((n) => 'data-agy-lite-nav' in n.a
 const navBy = (panel, id) => find(panel, `[data-agy-lite-nav="${id}"]`);
 const rowKeys = (panel) => walk(panel).filter((n) => 'data-agy-lite-setting' in n.attrs).map((n) => n.attrs['data-agy-lite-setting']);
 const byClass = (root, c) => walk(root).find((n) => n.className === c) ?? null;
+const TITLE = 'text-2xl m-0 font-medium truncate flex-1 text-foreground';
+const title = (panel) => byClass(panel, TITLE).textContent;
 const tick = () => new Promise((r) => setImmediate(r));
 
 test('click opens dialog, click again closes; Esc closes', () => {
@@ -191,7 +193,7 @@ test('backdrop click closes; click inside dialog does not', () => {
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
-    const dialog = byClass(panel, 'agy-lite-dialog');
+    const dialog = find(panel, '[role="dialog"]');
     assert.ok(dialog);
     panel.listeners.click[0]({ target: dialog });
     assert.ok(find(env.body, '[data-agy-lite-panel]'));
@@ -209,7 +211,7 @@ test('nav shows 7 items, general selected with toggle and "Không có."', async 
     const items = navItems(panel);
     assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'stats', 'import']);
     assert.deepEqual(items.filter((n) => n.attrs['aria-current'] === 'page').map((n) => n.attrs['data-agy-lite-nav']), ['general']);
-    assert.equal(find(panel, '[aria-label="Đóng"]').textContent, '×');
+    assert.ok(find(panel, '[aria-label="Đóng"]'));
     assert.ok(find(panel, '[data-agy-lite-search]'));
     assert.equal(find(panel, '[data-agy-lite-search]').attrs.placeholder, 'Tìm cài đặt');
     const t = panel.textContent;
@@ -242,7 +244,7 @@ test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', ()
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
     assert.deepEqual(rowKeys(panel), ['composerBar', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
-    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
     assert.match(panel.textContent, /\(chưa có\)/);
@@ -252,21 +254,51 @@ test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', ()
   } finally { m.un(); m.restore(); }
 });
 
-test('toggling a checkbox calls settings.set and keeps the current page', async () => {
+test('toggling a switch calls settings.set and keeps the current page', async () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    const box = find(panel, '[data-agy-lite-setting="outline"]');
-    assert.equal('disabled' in box.attrs, false);
-    box.listeners.change[0]({ target: { checked: true } });
+    const sw = find(panel, '[data-agy-lite-setting="outline"]');
+    assert.equal(sw.attrs.role, 'switch');
+    assert.equal(sw.attrs['aria-checked'], 'false');
+    assert.equal('disabled' in sw.attrs, false);
+    sw.click();
     await tick();
     assert.deepEqual(env.last, ['settings.set', { patch: { outline: true } }]);
-    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.ok('disabled' in find(panel, '[data-agy-lite-setting="vietnamese"]').attrs);
+  } finally { m.un(); m.restore(); }
+});
+
+test('native markup: backdrop, dialog, close button, nav and switch classes', () => {
+  const env = setup();
+  const m = mountPanel(env, { settings: { enabled: true, outline: true } });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    assert.equal(panel.className, 'fixed inset-0 z-[5000] flex items-center justify-center settings-modal-backdrop p-8');
+    const dialog = find(panel, '[role="dialog"]');
+    assert.equal(dialog.attrs['aria-modal'], 'true');
+    assert.match(dialog.className, /max-w-5xl/);
+    assert.match(dialog.className, /rounded-2xl/);
+    const close = find(panel, '[aria-label="Đóng"]');
+    assert.equal(dialog.children[0], close);
+    assert.match(close.className, /top-4 right-4/);
+    assert.ok(walk(close).find((n) => n.attrs.d?.startsWith('M480-437.85')));
+    assert.match(navBy(panel, 'general').className, /bg-sidebar-secondary/);
+    assert.match(navBy(panel, 'ui').className, /hover:bg-sidebar-muted/);
+    navBy(panel, 'ui').click();
+    const sw = find(panel, '[data-agy-lite-setting="outline"]');
+    assert.equal(sw.attrs['aria-checked'], 'true');
+    assert.match(sw.className, /bg-primary/);
+    assert.equal(walk(sw)[0].attrs.style, 'transform: translateX(24px)');
+    const off = find(panel, '[data-agy-lite-setting="composerBar"]');
+    assert.match(off.className, /bg-secondary/);
+    assert.equal(walk(off)[0].attrs.style, 'transform: translateX(4px)');
   } finally { m.un(); m.restore(); }
 });
 
@@ -281,14 +313,14 @@ test('search ignores diacritics, shows empty state, clears back; input node is k
     const type = (v) => { input.value = v; input.listeners.input[0]({ target: input }); };
     type('tieng viet');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
-    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Kết quả tìm kiếm');
+    assert.equal(title(panel), 'Kết quả tìm kiếm');
     assert.deepEqual(rowKeys(panel), ['vietnamese']);
     type('zzzqq');
     assert.match(panel.textContent, /Không tìm thấy cài đặt nào\./);
     assert.deepEqual(rowKeys(panel), []);
     type('');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
-    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(title(panel), 'Giao diện');
     assert.equal(rowKeys(panel).length, 6);
   } finally { m.un(); m.restore(); }
 });
