@@ -263,3 +263,14 @@ test('rpc: per-call timeoutMs overrides the default (E7)', async () => {
   await assert.rejects(rpc.call('health', {}, { timeoutMs: 30 }), /TIMEOUT/);
   assert.ok(Date.now() - t0 < 500);
 });
+
+test('registry: liveSettingKeys are registered, pushed via onSettings and never remount', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  let mounts = 0; const pushed = [];
+  reg.register(mk('l', { liveSettingKeys: ['mode'], mount: (c) => { mounts++; c.onSettings((s) => pushed.push(s.mode)); return () => {}; } }));
+  assert.deepEqual(reg.registeredKeys(), ['a', 'mode']);
+  reg.apply({ ...on, mode: 'x' }, {});
+  reg.apply({ ...on, mode: 'y' }, {});
+  assert.equal(mounts, 1);
+  assert.deepEqual(pushed, ['y']);
+});
