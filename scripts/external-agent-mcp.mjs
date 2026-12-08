@@ -77,7 +77,7 @@ export function createMcpHandler({ runner, providersStore, settingsStore, versio
         enabled,
         mode: s.externalMode,
         defaultTarget: s.externalDefaultModel || '',
-        permissionCeiling: s.externalPermission || 'workspace-write',
+        permissionCeiling: s.externalPermission || 'read-only',
         providers: providersStore.list(),
         activeWorkers: sessions.filter((w) => w.status === 'running'),
         recentWorkers: sessions.filter((w) => w.status !== 'running').slice(0, 10),

@@ -9,7 +9,7 @@ import { createSettingsStore } from '../lib/settings.mjs';
 const mk = () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);
-  return { settings, rpc: createRpc({ settings, appData: d }) };
+  return { settings, rpc: createRpc({ settings, appData: d, deps: { confirmNative: async () => false } }) };
 };
 
 test('health and settings', async () => {
@@ -53,6 +53,7 @@ const mkDeps = () => {
     revealInExplorer: rec('reveal', { ok: true }),
     parseFileUri: rec('parseFileUri', { filePath: 'C:\\a.txt' }),
     readLocalFileForAttach: rec('attach', { ok: true, mode: 'mention', kind: 'file' }),
+    confirmNative: async () => true,
   };
   return { calls, settings, appData: d, rpc: createRpc({ settings, appData: d, deps }) };
 };
