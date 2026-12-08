@@ -86,3 +86,108 @@ test('install and uninstall against a temp home', () => {
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+// ---- fix round 1: shortcut state, guards, uninstall backup/errors (fake runner, never real PowerShell) ----
+import { installShortcuts, revertShortcuts, setDebugFlag, SET_SCRIPT, LIST_SCRIPT } from '../lib/shortcuts.mjs';
+import { main as uninstallMain } from '../scripts/uninstall.mjs';
+import { main as installMain } from '../scripts/install.mjs';
+
+const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lite-sc-'));
+const listRunner = (infos, onSet = () => {}) => async (script, env) => {
+  if (script === LIST_SCRIPT) return JSON.stringify(infos);
+  onSet(env);
+  return '';
+};
+const stateOf = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'launcher-state.json'), 'utf8'));
+
+test('re-install keeps previously added shortcuts in added', async () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'launcher-state.json'), JSON.stringify({ added: ['C:/a.lnk'], preexisting: [] }));
+    const infos = [
+      { path: 'C:/a.lnk', isAntigravity: true, hasDebugFlag: true },
+      { path: 'C:/b.lnk', isAntigravity: true, hasDebugFlag: true },
+      { path: 'C:/c.lnk', isAntigravity: true, hasDebugFlag: false },
+    ];
+    await installShortcuts(dir, listRunner(infos));
+    assert.deepEqual(stateOf(dir), { added: ['C:/c.lnk', 'C:/a.lnk'], preexisting: ['C:/b.lnk'] });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('state is written before patching', async () => {
+  const dir = tmpDir();
+  try {
+    const infos = [{ path: 'C:/a.lnk', isAntigravity: true, hasDebugFlag: false }];
+    const runner = async (script) => {
+      if (script === LIST_SCRIPT) return JSON.stringify(infos);
+      throw new Error('PS_FAILED');
+    };
+    await assert.rejects(installShortcuts(dir, runner), /PS_FAILED/);
+    assert.deepEqual(stateOf(dir).added, ['C:/a.lnk']);
+    assert.ok(!fs.existsSync(path.join(dir, 'launcher-state.json.tmp')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('set script has guards and UTF-8 output; list script is UTF-8 too', () => {
+  assert.match(SET_SCRIPT, /Test-Path -LiteralPath/);
+  assert.match(SET_SCRIPT, /Antigravity\.exe/);
+  assert.match(SET_SCRIPT, /OutputEncoding = \[Text\.Encoding\]::UTF8/);
+  assert.match(LIST_SCRIPT, /OutputEncoding = \[Text\.Encoding\]::UTF8/);
+});
+
+test('setDebugFlag passes paths via env and reports skipped', async () => {
+  let seen;
+  const skipped = await setDebugFlag(['C:/x.lnk'], true, async (script, env) => { seen = env; return 'SKIPPED:C:/x.lnk\n'; });
+  assert.deepEqual(JSON.parse(seen.AGY_LITE_PATHS), ['C:/x.lnk']);
+  assert.deepEqual(skipped, ['C:/x.lnk']);
+});
+
+test('revertShortcuts only touches added and reports failures', async () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'launcher-state.json'), JSON.stringify({ added: ['C:/a.lnk'], preexisting: ['C:/b.lnk'] }));
+    let paths;
+    await revertShortcuts(dir, async (s, env) => { paths = JSON.parse(env.AGY_LITE_PATHS); return ''; });
+    assert.deepEqual(paths, ['C:/a.lnk']);
+    const r = await revertShortcuts(dir, async () => { throw new Error('boom'); });
+    assert.deepEqual(r.failed, ['C:/a.lnk']);
+    assert.deepEqual(await revertShortcuts(tmpDir(), async () => { throw new Error('no call'); }), { failed: [], skipped: [] });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('uninstall backs up config, warns and exits 1 when the runner fails', async () => {
+  const home = tmpDir();
+  try {
+    const p = agyPaths({ home, env: {} });
+    fs.mkdirSync(path.dirname(p.configJson), { recursive: true });
+    fs.mkdirSync(p.dataDir, { recursive: true });
+    fs.mkdirSync(p.installDir, { recursive: true });
+    const original = JSON.stringify({ plugins: { 'agy-lite': { enabled: true } } });
+    fs.writeFileSync(p.configJson, original);
+    fs.writeFileSync(path.join(p.dataDir, 'launcher-state.json'), JSON.stringify({ added: ['C:/a.lnk'], preexisting: [] }));
+    const warns = [];
+    const code = await uninstallMain(['--home', home], {
+      runner: async () => { throw new Error('boom'); }, log: () => {}, warn: (m) => warns.push(m),
+    });
+    assert.equal(code, 1);
+    assert.ok(warns.join(' ').includes('C:/a.lnk'));
+    assert.ok(!fs.existsSync(p.installDir));
+    assert.equal(JSON.parse(fs.readFileSync(p.configJson, 'utf8')).plugins['agy-lite'], undefined);
+    const bak = fs.readdirSync(p.dataDir).find((n) => n.startsWith('config.json.bak-'));
+    assert.ok(bak);
+    assert.equal(fs.readFileSync(path.join(p.dataDir, bak), 'utf8'), original);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('install main with fake runner records state and passes env paths', async () => {
+  const home = tmpDir();
+  try {
+    const p = agyPaths({ home, env: {} });
+    const infos = [{ path: 'C:/a.lnk', isAntigravity: true, hasDebugFlag: false }];
+    let set;
+    const code = await installMain(['--home', home], { runner: listRunner(infos, (e) => { set = e; }), log: () => {}, warn: () => {} });
+    assert.equal(code, 0);
+    assert.deepEqual(stateOf(p.dataDir), { added: ['C:/a.lnk'], preexisting: [] });
+    assert.deepEqual(JSON.parse(set.AGY_LITE_PATHS), ['C:/a.lnk']);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

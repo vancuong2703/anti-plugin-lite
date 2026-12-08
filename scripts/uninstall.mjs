@@ -1,27 +1,34 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { agyPaths } from '../lib/paths.mjs';
-import { disableLite } from '../lib/config.mjs';
-import { setDebugFlag } from '../lib/shortcuts.mjs';
+import { disableLite, backupAndWriteConfig } from '../lib/config.mjs';
+import { revertShortcuts } from '../lib/shortcuts.mjs';
 
-const argv = process.argv.slice(2);
-const homeIdx = argv.indexOf('--home');
-const paths = agyPaths(homeIdx >= 0 ? { home: argv[homeIdx + 1] } : {});
-const skipShortcuts = argv.includes('--skip-shortcuts');
+export async function main(argv, { runner, log = console.log, warn = console.error } = {}) {
+  const homeIdx = argv.indexOf('--home');
+  const paths = agyPaths(homeIdx >= 0 ? { home: argv[homeIdx + 1] } : {});
+  const skipShortcuts = argv.includes('--skip-shortcuts');
+  let code = 0;
 
-if (fs.existsSync(paths.configJson)) {
-  const next = disableLite(JSON.parse(fs.readFileSync(paths.configJson, 'utf8')));
-  const tmp = `${paths.configJson}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
-  fs.renameSync(tmp, paths.configJson);
+  if (fs.existsSync(paths.configJson)) {
+    const next = disableLite(JSON.parse(fs.readFileSync(paths.configJson, 'utf8')));
+    backupAndWriteConfig(fs, path, paths, next);
+  }
+
+  if (!skipShortcuts) {
+    const { failed } = await revertShortcuts(paths.dataDir, runner);
+    if (failed.length) {
+      warn(`Cảnh báo: không gỡ được cờ debug khỏi các shortcut sau, hãy tự sửa:\n${failed.join('\n')}`);
+      code = 1;
+    }
+  }
+
+  fs.rmSync(paths.installDir, { recursive: true, force: true });
+  log('Đã gỡ Agy Lite. Có thể bật lại Powertools bằng cách đặt plugins.agy-powertools.enabled thành true, hoặc cài lại Powertools.');
+  return code;
 }
 
-if (!skipShortcuts) {
-  try {
-    const state = JSON.parse(fs.readFileSync(path.join(paths.dataDir, 'launcher-state.json'), 'utf8'));
-    await setDebugFlag(Array.isArray(state.added) ? state.added : [], false);
-  } catch { /* no launcher state: nothing to revert */ }
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  process.exitCode = await main(process.argv.slice(2));
 }
-
-fs.rmSync(paths.installDir, { recursive: true, force: true });
-console.log('Đã gỡ Agy Lite. Có thể bật lại Powertools bằng cách đặt plugins.agy-powertools.enabled thành true, hoặc cài lại Powertools.');
