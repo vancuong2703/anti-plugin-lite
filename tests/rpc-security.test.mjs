@@ -7,6 +7,7 @@ import { createRpc } from '../lib/rpc.mjs';
 import { createSettingsStore, DEFAULTS } from '../lib/settings.mjs';
 import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
 import { createPathGuard } from '../lib/path-guard.mjs';
+import { pathToFileURL } from 'node:url';
 
 const tmp = (t, p = 'agy-sec-') => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -14,7 +15,7 @@ const tmp = (t, p = 'agy-sec-') => {
   return d;
 };
 
-function setup(t, { answer = true, workspace = null, extraDeps = {} } = {}) {
+function setup(t, { answer = true, workspace = null, knownWorkspaces = [], extraDeps = {} } = {}) {
   const dir = tmp(t);
   const settings = createSettingsStore(dir);
   const prompts = [];
@@ -28,7 +29,8 @@ function setup(t, { answer = true, workspace = null, extraDeps = {} } = {}) {
   const deps = {
     confirmNative: async (o) => { prompts.push(o); return typeof answer === 'function' ? answer(o) : answer; },
     providersStore, externalRunner,
-    readDatabase: (_a, id) => (id === 'conv1' && workspace ? { workspace } : null),
+    readWorkspace: (_a, id) => (id === 'conv1' && workspace ? workspace : null),
+    listWorkspaces: () => knownWorkspaces,
     pathGuard: createPathGuard({ dataDir: path.join(dir, 'data') }),
     ...extraDeps,
   };
@@ -182,4 +184,53 @@ test('accounts.sync does not record when accountHistory is off (M7)', async (t) 
   await s.settings.set({ accountHistory: false });
   const r = await s.rpc('accounts.sync', { signedIn: true, email: 'a@b.co' });
   assert.equal(r.active, null);
+});
+
+test('file RPCs act only inside known workspaces; other paths need confirmation; plugin data is refused (I8)', async (t) => {
+  const ws = tmp(t, 'agy-ws-');
+  const outside = tmp(t, 'agy-docs-');
+  fs.writeFileSync(path.join(ws, 'a.md'), '# hi');
+  fs.writeFileSync(path.join(outside, 'secret.pdf'), 'x');
+  const calls = [];
+  let answer = false;
+  const s = setup(t, {
+    knownWorkspaces: [ws.replaceAll(path.sep, '/'), os.homedir()],
+    answer: () => answer,
+    extraDeps: {
+      readLocalFileForAttach: (uri) => { calls.push(['attach', uri]); return { ok: true }; },
+      revealInExplorer: (uri) => { calls.push(['reveal', uri]); return { ok: true }; },
+      openFileWithApp: (uri) => { calls.push(['open', uri]); return { ok: true }; },
+    },
+  });
+  const inWs = pathToFileURL(path.join(ws, 'a.md')).href;
+  const out = pathToFileURL(path.join(outside, 'secret.pdf')).href;
+
+  assert.deepEqual(await s.rpc('file.attach', { uri: inWs }), { ok: true });
+  assert.deepEqual(await s.rpc('file.openWith', { uri: inWs, appId: 'vscode' }), { ok: true });
+  assert.deepEqual(await s.rpc('file.reveal', { uri: inWs }), { ok: true });
+  assert.equal(s.prompts.length, 0);
+
+  // Outside every workspace (the home-dir "workspace" is too broad to count): ask, and refuse on No.
+  await assert.rejects(s.rpc('file.attach', { uri: out }), /PATH_NOT_ALLOWED/);
+  assert.equal(s.prompts.length, 1);
+  assert.match(s.prompts[0].message, /đính kèm/);
+  assert.equal(calls.length, 3);
+  answer = true;
+  await s.rpc('file.attach', { uri: out });
+  await s.rpc('file.attach', { uri: out });
+  assert.equal(s.prompts.length, 2, 'approved path is remembered');
+  assert.equal(calls.length, 5);
+
+  // Plugin data is refused outright.
+  const keys = pathToFileURL(path.join(s.dir, 'data', 'ai-providers.json')).href;
+  const before = s.prompts.length;
+  await assert.rejects(s.rpc('file.attach', { uri: keys }), /PATH_DENIED/);
+  await assert.rejects(s.rpc('file.openWith', { uri: keys, appId: 'vscode' }), /PATH_DENIED/);
+  assert.equal(s.prompts.length, before);
+
+  // Antigravity's brain folder is allowed.
+  fs.mkdirSync(path.join(s.dir, 'brain', 'c1'), { recursive: true });
+  fs.writeFileSync(path.join(s.dir, 'brain', 'c1', 'task.md'), 'x');
+  await s.rpc('file.reveal', { uri: pathToFileURL(path.join(s.dir, 'brain', 'c1', 'task.md')).href });
+  assert.equal(s.prompts.length, before);
 });
