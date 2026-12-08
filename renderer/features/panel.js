@@ -170,8 +170,11 @@ export function createPanelFeature() {
         const dep = s.dependsOn && !settings[s.dependsOn];
         const off = !on || missing || dep;
         const ctl = (labelId, descId) => (s.kind === 'select'
-          ? el('select', { class: C.select, 'data-agy-lite-setting': s.key, 'aria-labelledby': labelId, 'aria-describedby': descId, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
-              s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t)))
+          ? el('span', { class: 'relative inline-flex items-center' },
+              el('select', { class: `${C.select} pr-6`, 'data-agy-lite-setting': s.key, 'aria-labelledby': labelId, 'aria-describedby': descId, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
+                s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t))),
+              svgEl('svg', { xmlns: 'http://www.w3.org/2000/svg', width: '16', height: '16', viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true', class: 'absolute right-2 w-3 h-3 shrink-0 opacity-70 pointer-events-none text-secondary-foreground' },
+                svgEl('path', { d: 'M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z' })))
           : switchCtl(s, off, labelId, descId));
         return rowEl(s.label + (missing ? ' (chưa có)' : ''), s.description, ctl, { off, id: s.key });
       }
