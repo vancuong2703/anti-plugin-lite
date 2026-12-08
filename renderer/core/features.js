@@ -1,0 +1,57 @@
+// Capability-gated feature registry.
+const MAX_FAILURES = 3;
+
+export function createFeatureRegistry(opts) {
+  const entries = new Map(); // id -> {feature, unmount, failures, missing}
+
+  function register(feature) {
+    entries.set(feature.id, { feature, unmount: null, failures: 0, missing: [] });
+  }
+
+  function wanted(f, s) {
+    if (f.alwaysOn) return true;
+    if (!s?.enabled) return false;
+    return f.settingKey == null || !!s[f.settingKey];
+  }
+
+  function unmountEntry(e) {
+    const fn = e.unmount;
+    e.unmount = null;
+    if (fn) { try { fn(); } catch { /* ignore */ } }
+  }
+
+  function apply(settings, ctx) {
+    for (const e of entries.values()) {
+      const f = e.feature;
+      if (!wanted(f, settings)) { unmountEntry(e); continue; }
+      if (e.unmount) continue;
+      if (e.failures >= MAX_FAILURES) continue;
+      const missing = (f.requires ?? []).filter((r) => !opts.caps?.[r]);
+      e.missing = missing;
+      if (missing.length) continue;
+      while (!e.unmount && e.failures < MAX_FAILURES) {
+        try {
+          const un = f.mount({ ...ctx, settings });
+          e.unmount = typeof un === 'function' ? un : () => {};
+        } catch {
+          e.failures++;
+        }
+      }
+    }
+  }
+
+  function unavailable() {
+    const out = [];
+    for (const e of entries.values()) {
+      if (e.failures >= MAX_FAILURES) out.push({ id: e.feature.id, missing: ['error'] });
+      else if (e.missing.length) out.push({ id: e.feature.id, missing: [...e.missing] });
+    }
+    return out;
+  }
+
+  function disposeAll() {
+    for (const e of entries.values()) unmountEntry(e);
+  }
+
+  return { register, apply, unavailable, disposeAll };
+}

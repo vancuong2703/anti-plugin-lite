@@ -1,0 +1,124 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRpcClient } from '../renderer/core/rpc.js';
+import { createFeatureRegistry } from '../renderer/core/features.js';
+import { createTicker } from '../renderer/core/ticker.js';
+import { currentConversationId, createSessionWatcher } from '../renderer/core/conversation.js';
+import { resolveCapabilities } from '../renderer/core/bindings.js';
+
+test('rpc: timeout rejects TIMEOUT', async () => {
+  const rpc = createRpcClient({ host: () => {}, timeoutMs: 50 });
+  await assert.rejects(rpc.call('health'), /TIMEOUT/);
+});
+
+test('rpc: receive resolves and rejects by id; sets global receiver', async () => {
+  const sent = [];
+  const rpc = createRpcClient({ host: (s) => sent.push(JSON.parse(s)), timeoutMs: 1000 });
+  assert.equal(globalThis.__agyLiteReceive, rpc.receive);
+  const p = rpc.call('settings.get', { a: 1 });
+  assert.deepEqual(sent[0], { id: sent[0].id, method: 'settings.get', params: { a: 1 } });
+  rpc.receive(sent[0].id, JSON.stringify({ ok: true, result: { x: 1 } }));
+  assert.deepEqual(await p, { x: 1 });
+  const q = rpc.call('x');
+  rpc.receive(sent[1].id, JSON.stringify({ ok: false, error: 'X' }));
+  await assert.rejects(q, /^Error: X$/);
+});
+
+const mk = (id, extra = {}) => ({ id, settingKey: 'a', requires: [], mount: () => () => {}, ...extra });
+const on = { enabled: true, a: true };
+
+test('registry: missing capability not mounted, others mount', () => {
+  const reg = createFeatureRegistry({ caps: { service: {}, store: null } });
+  let mounted = 0;
+  reg.register(mk('needs-store', { requires: ['store'], mount: () => { mounted++; return () => {}; } }));
+  reg.register(mk('ok', { requires: ['service'], mount: () => { mounted++; return () => {}; } }));
+  reg.apply(on, {});
+  assert.equal(mounted, 1);
+  assert.deepEqual(reg.unavailable(), [{ id: 'needs-store', missing: ['store'] }]);
+});
+
+test('registry: disabling settingKey unmounts exactly once; gating rules', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  const log = [];
+  const f = (id, o) => mk(id, { mount: () => { log.push('m:' + id); return () => log.push('u:' + id); }, ...o });
+  reg.register(f('k'));
+  reg.register(f('nokey', { settingKey: null }));
+  reg.register(f('always', { alwaysOn: true, settingKey: null }));
+  reg.apply(on, {});
+  assert.deepEqual(log, ['m:k', 'm:nokey', 'm:always']);
+  reg.apply({ enabled: true, a: false }, {});
+  reg.apply({ enabled: true, a: false }, {});
+  assert.deepEqual(log.slice(3), ['u:k']);
+  reg.apply({ enabled: false, a: true }, {});
+  assert.deepEqual(log.slice(4), ['u:nokey']);
+  reg.disposeAll();
+  assert.equal(log.at(-1), 'u:always');
+});
+
+test('registry: mount throwing 3 times becomes unavailable [error]', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  let n = 0;
+  reg.register(mk('bad', { mount: () => { n++; throw new Error('boom'); } }));
+  reg.apply(on, {});
+  reg.apply(on, {});
+  assert.equal(n, 3);
+  assert.deepEqual(reg.unavailable(), [{ id: 'bad', missing: ['error'] }]);
+});
+
+test('currentConversationId', () => {
+  assert.equal(currentConversationId('/c/abc-1'), 'abc-1');
+  assert.equal(currentConversationId('/'), null);
+});
+
+const fakeTicker = () => {
+  const subs = [];
+  return { subscribe: (f) => subs.push(f), tick: async () => { for (const f of subs) await f(); await new Promise((r) => setImmediate(r)); } };
+};
+
+test('watcher: null id emits null and makes no RPC', async () => {
+  const calls = [];
+  const t = fakeTicker();
+  const w = createSessionWatcher({ rpc: { call: async (m) => calls.push(m) }, getId: () => null, ticker: t });
+  const seen = [];
+  w.subscribe((s, id) => seen.push([s, id]));
+  await t.tick();
+  assert.equal(calls.length, 0);
+  assert.deepEqual(seen, [[null, null]]);
+});
+
+test('watcher: unchanged stamp fetches state once over 3 ticks', async () => {
+  const calls = [];
+  const t = fakeTicker();
+  const rpc = { call: async (m) => { calls.push(m); return m === 'session.stamp' ? { mtime: 1 } : { turns: [] }; } };
+  const w = createSessionWatcher({ rpc, getId: () => 'abc', ticker: t });
+  const seen = [];
+  w.subscribe((s) => seen.push(s));
+  await new Promise((r) => setImmediate(r));
+  await t.tick(); await t.tick(); await t.tick();
+  assert.equal(calls.filter((m) => m === 'session.state').length, 1);
+  assert.deepEqual(seen, [{ turns: [] }]);
+});
+
+test('ticker: invisible skips onTick, visible runs', () => {
+  let visible = false, n = 0;
+  const t = createTicker({ intervalMs: 1000, isVisible: () => visible, onTick: () => n++ });
+  t.tick();
+  assert.equal(n, 0);
+  visible = true;
+  t.tick();
+  assert.equal(n, 1);
+  t.stop();
+});
+
+test('resolveCapabilities walks fiber providers', () => {
+  const service = { retrieveUserQuotaSummary() {} };
+  const store = { getState() {}, dispatch() {}, subscribe() {} };
+  const prov = (value, ret) => ({ tag: 10, memoizedProps: { value }, return: ret });
+  const fiber = { tag: 5, return: prov({ other: 1 }, prov(service, prov({ store }, null))) };
+  const doc = { querySelector: () => ({ __reactFiber$x: fiber }) };
+  const r = resolveCapabilities(doc);
+  assert.equal(r.caps.service, service);
+  assert.equal(r.caps.store, store);
+  assert.deepEqual(r.missing, []);
+  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store']);
+});
