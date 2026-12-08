@@ -38,7 +38,7 @@ const C = {
   row: 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
   sw: 'relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out shrink-0 h-6 w-11',
   knob: 'inline-block rounded-full bg-white transition-transform duration-200 ease-in-out shadow-sm h-4 w-4',
-  btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:text-foreground border-none h-7 text-base rounded-md gap-1.5 px-2.5',
+  btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
 };
 
 export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
@@ -56,7 +56,58 @@ const CSS = `
 [data-agy-lite-entry][data-agy-lite-fallback]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--foreground,inherit);background:transparent;border:0;width:calc(100% - 8px);text-align:left}
 [data-agy-lite-entry][data-agy-lite-fallback]:hover{background:var(--accent,rgba(128,128,128,.18))}
 [data-agy-lite-entry][data-active="true"]{background:var(--sidebar-muted,rgba(128,128,128,.18))}
+.agy-acc-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-top:6px}
+.agy-acc-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-radius:9999px;border:1px solid var(--border,rgba(128,128,128,.24));background:var(--sidebar-muted,rgba(128,128,128,.06));min-width:0}
+.agy-acc-pill-name{font-size:12px;font-weight:600;color:var(--foreground,inherit);white-space:nowrap;flex-shrink:0}
+.agy-acc-rings{display:flex;align-items:center;gap:10px;min-width:0}
+.agy-acc-ring-item{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.agy-acc-ring-svg{width:26px;height:26px;transform:rotate(-90deg);flex-shrink:0}
+.agy-acc-ring-meta{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.agy-acc-ring-pct{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.agy-acc-ring-sub{font-size:10px;color:var(--muted-foreground,#8a8f98);white-space:nowrap}
 `;
+
+const RING_COLOR_KEYS = new Set(['quota5hColor', 'quotaWeekColor', 'contextColor']);
+const RING_R = 10.5;
+const RING_C = 2 * Math.PI * RING_R;
+
+function shortGroupName(name) {
+  const s = String(name || '');
+  if (/gemini/i.test(s)) return 'Gemini';
+  if (/claude|gpt|3p/i.test(s)) return 'Claude';
+  return s || 'Quota';
+}
+
+function compactCountdown(iso, nowMs, lang) {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const diff = ms - nowMs;
+  if (diff <= 0) return '';
+  const minsTotal = Math.max(1, Math.ceil(diff / 60000));
+  const days = Math.floor(minsTotal / 1440);
+  const hours = Math.floor((minsTotal % 1440) / 60);
+  const mins = minsTotal % 60;
+  if (lang === 'en') {
+    if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+    if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+    return `${mins}m`;
+  }
+  if (days > 0) return hours > 0 ? `${days}ng ${hours}g` : `${days}ng`;
+  if (hours > 0) return mins > 0 ? `${hours}g ${mins}p` : `${hours}g`;
+  return `${mins}p`;
+}
+
+function makeQuotaRing(percent, color) {
+  const frac = Math.min(1, Math.max(0, (Number(percent) || 0) / 100));
+  const offset = RING_C * (1 - frac);
+  return svgEl('svg', { class: 'agy-acc-ring-svg', viewBox: '0 0 28 28', 'aria-hidden': 'true' },
+    svgEl('circle', { cx: '14', cy: '14', r: String(RING_R), fill: 'none', stroke: 'var(--border, rgba(128,128,128,0.28))', 'stroke-width': '3' }),
+    svgEl('circle', {
+      cx: '14', cy: '14', r: String(RING_R), fill: 'none', stroke: color, 'stroke-width': '3',
+      'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(offset), 'stroke-linecap': 'round',
+    }));
+}
 
 const NAV_GROUPS = [
   ['Agy Lite', 'Agy Lite', [['general', 'Chung', 'General'], ['ui', 'Giao diện', 'Interface'], ['data', 'Dữ liệu', 'Data'], ['agent', 'Agent', 'Agent'], ['conversation', 'Hội thoại', 'Conversations']]],
@@ -116,6 +167,7 @@ export function createPanelFeature() {
       let accState = { status: 'idle', active: null, history: [], readyCount: 0, err: '' };
       let accSeq = 0;
       let accTimer = null;
+      let colorExpanded = false;
       const L = () => getLang(settings);
       const selectCtl = createSelectController();
       const removeStyle = injectStyle('panel', CSS);
@@ -328,8 +380,8 @@ export function createPanelFeature() {
           'data-agy-lite-provider-add': true,
           onclick: () => openProviderForm(null),
         }, '+ Thêm nhà cung cấp');
-        out.push(el('div', { class: 'flex items-center justify-between gap-2' },
-          el('span', { class: 'text-sm text-muted-foreground' }, 'API key được lưu cục bộ (chế độ 0600) và không bao giờ gửi ra ngoài giao diện.'),
+        out.push(el('div', { class: 'flex items-center justify-between gap-3' },
+          el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(L(), 'API key được lưu cục bộ (chế độ 0600) và không bao giờ gửi ra ngoài giao diện.', 'API keys are stored locally (mode 0600) and never exposed to the UI.')),
           addBtn));
 
         if (provState.notice) {
@@ -645,47 +697,57 @@ export function createPanelFeature() {
         if (!Array.isArray(groups) || !groups.length) {
           return [el('div', { class: 'text-xs text-muted-foreground' }, tr(lang, 'Chưa có dữ liệu quota.', 'No quota data yet.'))];
         }
-        return groups.map((g) => el('div', { class: 'flex flex-col gap-1.5 pt-1.5 border-t border-border' },
-          el('div', { class: 'text-xs font-medium text-foreground' }, g.name),
-          ...(g.buckets || []).map((b) => {
-            const winLabel = b.window === 'weekly' ? tr(lang, 'Tuần', 'Weekly') : tr(lang, '5 giờ', '5h');
+        const pills = groups.map((g) => {
+          const shortName = shortGroupName(g.name);
+          const rings = (g.buckets || []).map((b) => {
+            const winShort = b.window === 'weekly' ? tr(lang, 'Tuần', 'Wk') : '5h';
+            const winFull = b.window === 'weekly' ? tr(lang, 'Tuần', 'Weekly') : tr(lang, '5 giờ', '5h');
             const pct = signedOut ? (b.projectedPercent ?? b.lastPercent ?? 0) : (b.lastPercent ?? Math.round((b.remaining ?? 0) * 100));
-            const cd = b.resetAtIso ? fmtCountdown(b.resetAtIso, now, lang) : '';
+            const cdShort = b.resetAtIso ? compactCountdown(b.resetAtIso, now, lang) : '';
+            const cdFull = b.resetAtIso ? fmtCountdown(b.resetAtIso, now, lang) : '';
             const clk = b.resetAtIso ? fmtReset(b.resetAtIso) : '';
-            let detail = '';
+            let sub = winShort;
+            let tip = `${g.name} · ${winFull}: ${pct}%`;
             if (signedOut) {
               if (b.recovered && (b.lastPercent ?? 100) < 100) {
-                detail = tr(lang, `Đã hồi đầy (từ ${b.lastPercent}%)`, `Recovered (from ${b.lastPercent}%)`);
+                sub = `${winShort} · ${tr(lang, 'Đầy', 'Full')}`;
+                tip += ` · ${tr(lang, `Đã hồi đầy (từ ${b.lastPercent}%)`, `Recovered (from ${b.lastPercent}%)`)}`;
               } else if (b.recovered) {
-                detail = tr(lang, 'Sẵn sàng 100%', 'Ready 100%');
-              } else if (cd && clk) {
-                detail = tr(lang, `còn ${cd} → 100% lúc ${clk}`, `${cd} left → 100% at ${clk}`);
-              } else if (cd) {
-                detail = tr(lang, `còn ${cd}`, `${cd} left`);
+                sub = `${winShort} · ${tr(lang, 'Đầy', 'Full')}`;
+              } else if (cdShort) {
+                sub = `${winShort} · ${cdShort}`;
+                tip += ` · ${tr(lang, `còn ${cdFull} → 100% lúc ${clk}`, `${cdFull} left → 100% at ${clk}`)}`;
               }
             } else {
-              if (cd && clk) detail = tr(lang, `còn ${cd} · ${clk}`, `${cd} left · ${clk}`);
-              else if (cd) detail = tr(lang, `còn ${cd}`, `${cd} left`);
-              else if (pct >= 100) detail = tr(lang, 'Đầy', 'Full');
+              if (cdShort) {
+                sub = `${winShort} · ${cdShort}`;
+                tip += ` · ${tr(lang, `còn ${cdFull} · ${clk}`, `${cdFull} left · ${clk}`)}`;
+              } else if (pct >= 100) {
+                sub = `${winShort} · ${tr(lang, 'Đầy', 'Full')}`;
+              }
             }
-            const barColor = (signedOut && b.recovered) ? '#22c55e' : (b.window === 'weekly' ? (settings.quotaWeekColor || '#22c55e') : (settings.quota5hColor || '#22c55e'));
-            return el('div', { class: 'flex flex-col gap-1 tabular-nums' },
-              el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
-                el('span', { class: 'text-muted-foreground shrink-0' }, winLabel),
-                el('span', { class: 'flex items-center gap-1.5 min-w-0' },
-                  detail ? el('span', { class: 'text-muted-foreground truncate' }, detail) : null,
-                  el('span', { class: 'font-medium text-foreground shrink-0' }, `${pct}%`))),
-              el('div', { class: 'h-1.5 w-full overflow-hidden rounded-full bg-muted' },
-                el('div', { class: 'h-full rounded-full', style: `width:${pct}%;background:${barColor}` })));
-          })));
+            const ringColor = (signedOut && b.recovered)
+              ? '#22c55e'
+              : (b.window === 'weekly' ? (settings.quotaWeekColor || '#22c55e') : (settings.quota5hColor || '#22c55e'));
+            return el('div', { class: 'agy-acc-ring-item', 'data-agy-lite-quota-ring': `${shortName}-${b.window}`, title: tip },
+              makeQuotaRing(pct, ringColor),
+              el('div', { class: 'agy-acc-ring-meta' },
+                el('span', { class: 'agy-acc-ring-pct' }, `${pct}%`),
+                el('span', { class: 'agy-acc-ring-sub' }, sub)));
+          });
+          return el('div', { class: 'agy-acc-pill', 'data-agy-lite-quota-pill': shortName, title: g.name },
+            el('span', { class: 'agy-acc-pill-name' }, shortName),
+            el('div', { class: 'agy-acc-rings' }, rings));
+        });
+        return [el('div', { class: 'agy-acc-pills', 'data-agy-lite-quota-pills': true }, pills)];
       }
 
       function accountsBody() {
         const lang = L();
         const now = Date.now();
         const out = [
-          el('div', { class: 'flex items-center justify-between gap-2' },
-            el('span', { class: 'text-sm text-muted-foreground' }, tr(
+          el('div', { class: 'flex items-center justify-between gap-3' },
+            el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(
               lang,
               'Tự động lưu tài khoản đang dùng và dự đoán thời gian hồi 100% quota khi đã đăng xuất.',
               'Automatically tracks signed-in accounts and predicts 100% quota recovery while signed out.',
@@ -843,6 +905,46 @@ export function createPanelFeature() {
               : [textRow(tr(lang, 'Không có.', 'None.'), 0)]),
           ];
         }
+        if (def[4] === 'Giao diện') {
+          const items = SETTINGS_UI.filter((s) => s.group === 'Giao diện');
+          const colorItems = items.filter((s) => RING_COLOR_KEYS.has(s.key));
+          const rows = [];
+          let colorsInserted = false;
+          for (const s of items) {
+            if (RING_COLOR_KEYS.has(s.key)) {
+              if (!colorsInserted) {
+                colorsInserted = true;
+                const colorsOff = !settings.enabled || !settings.composerBar;
+                const dots = ['quota5hColor', 'quotaWeekColor', 'contextColor'].map((k) => {
+                  const hex = typeof settings[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(settings[k]) ? settings[k] : '#22c55e';
+                  return el('span', { class: 'inline-block h-3 w-3 rounded-full border border-border shrink-0', style: `background:${hex}` });
+                });
+                rows.push(el('div', { 'data-agy-lite-color-group': true },
+                  rowEl(
+                    tr(lang, 'Màu vòng chỉ báo', 'Indicator ring colors'),
+                    tr(lang, 'Tùy chỉnh màu cho vòng quota 5 giờ, tuần và context.', 'Customize colors for 5h quota, weekly quota, and context rings.'),
+                    el('div', { class: 'flex items-center gap-2' },
+                      el('div', { class: 'flex items-center gap-1' }, dots),
+                      el('button', {
+                        type: 'button',
+                        class: C.btn,
+                        'data-agy-lite-color-expand': true,
+                        'aria-expanded': String(colorExpanded),
+                        onclick: () => { colorExpanded = !colorExpanded; render(); },
+                      }, tr(lang, colorExpanded ? 'Thu gọn' : 'Mở rộng', colorExpanded ? 'Collapse' : 'Expand'))),
+                    { off: colorsOff, id: 'ring-colors' },
+                  )));
+                if (colorExpanded) {
+                  rows.push(el('div', { 'data-agy-lite-color-drawer': true, class: 'bg-sidebar-muted/40 pl-3 divide-y divide-border' },
+                    colorItems.map(settingRow)));
+                }
+              }
+              continue;
+            }
+            rows.push(settingRow(s));
+          }
+          return [section(localizeGroup(def[4], lang), rows)];
+        }
         if (def[4]) return [section(localizeGroup(def[4], lang), SETTINGS_UI.filter((s) => s.group === def[4]).map(settingRow))];
         return [muted(tr(lang, 'Sẽ có ở bản tiếp theo.', 'Coming in a future update.'))];
       }
@@ -920,6 +1022,7 @@ export function createPanelFeature() {
 
       function close() {
         stopAccountsTimer();
+        colorExpanded = false;
         selectCtl.close();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
@@ -948,6 +1051,7 @@ export function createPanelFeature() {
           return;
         }
         query = '';
+        colorExpanded = false;
         page = PAGES[initialPage] ? initialPage : 'general';
         const lang = L();
         searchEl = el('input', { type: 'text', class: C.search, placeholder: tr(lang, 'Tìm cài đặt', 'Search settings'), 'aria-label': tr(lang, 'Tìm cài đặt', 'Search settings'), 'data-agy-lite-search': true,

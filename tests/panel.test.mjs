@@ -236,13 +236,19 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page shows exactly the 11 Giao diện rows; import shows placeholder', () => {
+test('ui page collapses ring color pickers by default and expands on click; import shows placeholder', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
+    assert.deepEqual(rowKeys(panel), ['language', 'composerBar', 'quotaPollSeconds', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
+    const expandBtn = find(panel, '[data-agy-lite-color-expand]');
+    assert.ok(expandBtn);
+    assert.equal(expandBtn.attrs['aria-expanded'], 'false');
+    expandBtn.click();
+    assert.equal(find(panel, '[data-agy-lite-color-expand]').attrs['aria-expanded'], 'true');
     assert.deepEqual(rowKeys(panel), ['language', 'composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
     assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
@@ -321,7 +327,7 @@ test('search ignores diacritics, shows empty state, clears back; input node is k
     type('');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
     assert.equal(title(panel), 'Giao diện');
-    assert.equal(rowKeys(panel).length, 11);
+    assert.equal(rowKeys(panel).length, 8);
   } finally { m.un(); m.restore(); }
 });
 
@@ -482,6 +488,7 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     for (const f of [...(env.docListeners.click ?? [])]) f({ target: env.body });
     assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
 
+    find(panel, '[data-agy-lite-color-expand]').click();
     const colorInput = find(panel, '[data-agy-lite-setting="quota5hColor"]');
     assert.equal(colorInput.attrs.type, 'color');
     const presetBlue = find(colorInput.parentNode, '[data-agy-lite-color-preset="#3b82f6"]');
@@ -508,6 +515,7 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     assert.ok('disabled' in disabledTrigger.attrs);
     disabledTrigger.click();
     assert.equal(find(envOff.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+    find(panel, '[data-agy-lite-color-expand]').click();
     const cIn = find(panel, '[data-agy-lite-setting="quota5hColor"]');
     assert.ok('disabled' in cIn.attrs);
     assert.ok('disabled' in find(cIn.parentNode, '[data-agy-lite-color-preset="#3b82f6"]').attrs);
@@ -586,7 +594,10 @@ test('accounts page displays active account, signed-out recovering/ready account
             planName: 'Pro',
             status: 'active',
             recoveryState: 'active',
-            groups: [{ name: 'Gemini Models', buckets: [{ window: '5h', lastPercent: 77, projectedPercent: 77, resetAtIso: reset4d }] }],
+            groups: [
+              { name: 'Gemini Models', buckets: [{ window: '5h', lastPercent: 45, projectedPercent: 45, resetAtIso: reset4d }, { window: 'weekly', lastPercent: 83, projectedPercent: 83, resetAtIso: reset4d }] },
+              { name: 'Claude and GPT models', buckets: [{ window: '5h', lastPercent: 100, projectedPercent: 100, resetAtIso: null }, { window: 'weekly', lastPercent: 100, projectedPercent: 100, resetAtIso: null }] },
+            ],
           },
           readyCount: removed ? 0 : 1,
           history: removed ? [] : [
@@ -633,6 +644,11 @@ test('accounts page displays active account, signed-out recovering/ready account
     await tick(); await tick();
     assert.equal(title(panel), 'Accounts');
     assert.ok(find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]'));
+    const activeCard = find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]');
+    assert.ok(find(activeCard, '[data-agy-lite-quota-pills]'));
+    assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Gemini"]'));
+    assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Claude"]'));
+    assert.equal(walk(activeCard).filter((n) => 'data-agy-lite-quota-ring' in n.attrs).length, 4);
     assert.equal(find(panel, '[data-agy-lite-account-row="ready@gmail.com"]').attrs['data-agy-lite-account-status'], 'ready');
     assert.equal(find(panel, '[data-agy-lite-account-row="wait@gmail.com"]').attrs['data-agy-lite-account-status'], 'recovering');
     assert.match(panel.textContent, /Ready/);
