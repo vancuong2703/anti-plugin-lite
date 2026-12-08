@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agyPaths } from '../lib/paths.mjs';
 import { enableLite, backupAndWriteConfig } from '../lib/config.mjs';
+import { emptyDir } from '../lib/fsutil.mjs';
 import { installShortcuts } from '../lib/shortcuts.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -17,7 +18,7 @@ export async function main(argv, { runner, log = console.log, warn = console.err
 
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build.mjs')], { stdio: 'inherit' });
 
-  fs.rmSync(paths.installDir, { recursive: true, force: true });
+  emptyDir(fs, path, paths.installDir);
   for (const f of FILES) {
     fs.mkdirSync(path.dirname(path.join(paths.installDir, f)), { recursive: true });
     fs.copyFileSync(path.join(root, f), path.join(paths.installDir, f));

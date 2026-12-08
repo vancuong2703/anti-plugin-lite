@@ -191,3 +191,47 @@ test('install main with fake runner records state and passes env paths', async (
     assert.deepEqual(JSON.parse(set.AGY_LITE_PATHS), ['C:/a.lnk']);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+// ---- locked plugin folder (Windows: sidecar cwd) ----
+import { emptyDir } from '../lib/fsutil.mjs';
+
+test('reinstall over an existing installDir drops stale files and keeps sidecars/host', async () => {
+  const home = tmpDir();
+  try {
+    const p = agyPaths({ home, env: {} });
+    fs.mkdirSync(path.join(p.installDir, 'sidecars', 'host'), { recursive: true });
+    fs.writeFileSync(path.join(p.installDir, 'old.txt'), 'x');
+    fs.writeFileSync(path.join(p.installDir, 'sidecars', 'host', 'stale.mjs'), 'x');
+    const code = await installMain(['--home', home, '--skip-shortcuts'], { log: () => {}, warn: () => {} });
+    assert.equal(code, 0);
+    assert.ok(!fs.existsSync(path.join(p.installDir, 'old.txt')));
+    assert.ok(!fs.existsSync(path.join(p.installDir, 'sidecars', 'host', 'stale.mjs')));
+    assert.ok(fs.existsSync(path.join(p.installDir, 'sidecars', 'host', 'main.mjs')));
+    assert.ok(fs.existsSync(path.join(p.installDir, 'plugin.json')));
+    assert.ok(fs.statSync(path.join(p.installDir, 'sidecars', 'host')).isDirectory());
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('emptyDir deletes files but tolerates a locked directory', () => {
+  const dir = tmpDir();
+  try {
+    fs.mkdirSync(path.join(dir, 'sidecars', 'host'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'x');
+    fs.writeFileSync(path.join(dir, 'sidecars', 'host', 'b.mjs'), 'x');
+    const locked = (e) => Object.assign(new Error('locked'), { code: e });
+    const fakeFs = {
+      readdirSync: (d) => fs.readdirSync(d),
+      lstatSync: (d) => fs.lstatSync(d),
+      rmdirSync: () => { throw locked('EPERM'); },
+      rmSync: (f, o) => {
+        if (fs.lstatSync(f).isDirectory()) throw locked('EBUSY');
+        fs.rmSync(f, o);
+      },
+    };
+    assert.doesNotThrow(() => emptyDir(fakeFs, path, dir));
+    assert.ok(!fs.existsSync(path.join(dir, 'a.txt')));
+    assert.ok(!fs.existsSync(path.join(dir, 'sidecars', 'host', 'b.mjs')));
+    assert.ok(fs.statSync(path.join(dir, 'sidecars', 'host')).isDirectory());
+    assert.throws(() => emptyDir({ ...fakeFs, rmdirSync: () => { throw locked('EACCES'); } }, path, dir), /locked/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

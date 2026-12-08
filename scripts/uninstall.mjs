@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { agyPaths } from '../lib/paths.mjs';
 import { disableLite, backupAndWriteConfig } from '../lib/config.mjs';
+import { emptyDir, LOCKED } from '../lib/fsutil.mjs';
 import { revertShortcuts } from '../lib/shortcuts.mjs';
 
 export async function main(argv, { runner, log = console.log, warn = console.error } = {}) {
@@ -24,7 +25,15 @@ export async function main(argv, { runner, log = console.log, warn = console.err
     }
   }
 
-  fs.rmSync(paths.installDir, { recursive: true, force: true });
+  emptyDir(fs, path, paths.installDir);
+  try {
+    fs.rmdirSync(paths.installDir);
+  } catch (e) {
+    if (e.code !== 'ENOENT') {
+      if (!LOCKED.has(e.code)) throw e;
+      warn(`Không xoá hết được thư mục plugin vì Antigravity đang chạy. Hãy đóng Antigravity rồi xoá: ${paths.installDir}`);
+    }
+  }
   log('Đã gỡ Agy Lite. Có thể bật lại Powertools bằng cách đặt plugins.agy-powertools.enabled thành true, hoặc cài lại Powertools.');
   return code;
 }
