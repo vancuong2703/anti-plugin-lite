@@ -19,6 +19,7 @@ export const EXPECTED_MOUNTED = [
   'message-edit',
   'file-menu',
   'running-group',
+  'external-model',
 ];
 
 export const VERIFY_EXPRESSION = `(() => {

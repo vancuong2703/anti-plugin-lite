@@ -58,17 +58,28 @@ const CSS = `
 
 const NAV_GROUPS = [
   ['Agy Lite', [['general', 'Chung'], ['ui', 'Giao diện'], ['data', 'Dữ liệu'], ['agent', 'Agent'], ['conversation', 'Hội thoại']]],
-  ['Công cụ', [['stats', 'Thống kê'], ['import', 'Nhập hội thoại']]],
+  ['Công cụ', [['providers', 'Nhà cung cấp API'], ['stats', 'Thống kê'], ['import', 'Nhập hội thoại']]],
 ];
 const PAGES = {
   general: ['Chung', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.'],
   ui: ['Giao diện', 'Thanh chỉ báo, mục lục, ngôn ngữ, thời lượng lượt và bố cục.', 'Giao diện'],
   data: ['Dữ liệu', 'Thống kê, tìm kiếm và xuất dữ liệu hội thoại.', 'Dữ liệu'],
-  agent: ['Agent', 'Cách agent làm việc và giới hạn context.', 'Agent'],
+  agent: ['Agent', 'Cách agent làm việc, giới hạn context và model API ngoài.', 'Agent'],
   conversation: ['Hội thoại', 'Phân nhánh, sửa tin nhắn, menu file và nhập hội thoại.', 'Hội thoại'],
+  providers: ['Nhà cung cấp API', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
   stats: ['Thống kê', 'Thống kê token theo hội thoại và toàn bộ.'],
   import: ['Nhập hội thoại', 'Nhập hội thoại từ Claude Code và ChatGPT.'],
 };
+
+const PROTOCOL_OPTIONS = [
+  ['openai', 'OpenAI Chat', 'Chuẩn /chat/completions (OpenAI, OpenRouter, DeepSeek, Groq, Ollama, LM Studio…).'],
+  ['openai-responses', 'OpenAI Responses', 'Chuẩn /responses mới của OpenAI.'],
+  ['anthropic', 'Anthropic (Claude)', 'Chuẩn /messages với header x-api-key.'],
+  ['gemini', 'Google Gemini', 'Chuẩn Google Generative Language API (x-goog-api-key).'],
+];
+const PROTOCOL_LABELS = Object.fromEntries(PROTOCOL_OPTIONS.map(([k, l]) => [k, l]));
+const INPUT_CLS = 'w-full h-8 px-2.5 rounded-lg bg-sidebar-muted border border-border text-sm text-foreground outline-none';
+const TEXTAREA_CLS = 'w-full min-h-[72px] p-2 rounded-lg bg-sidebar-muted border border-border text-sm text-foreground outline-none';
 
 const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['all', 'Tất cả']];
 const COLOR_PRESETS = [['#22c55e', 'Xanh lá'], ['#3b82f6', 'Xanh dương'], ['#a855f7', 'Tím'], ['#eab308', 'Vàng'], ['#ef4444', 'Đỏ'], ['#71717a', 'Xám']];
@@ -96,6 +107,9 @@ export function createPanelFeature() {
       let statsRange = '7d';
       let stats = { status: 'idle', data: null, err: '' };
       let statsSeq = 0;
+      let provState = { status: 'idle', providers: [], presets: [], err: '', notice: '' };
+      let provSeq = 0;
+      let provForm = null; // { id, name, protocol, baseUrl, apiKey, showKey, modelsText, fetchedModels, busy, msg, msgTone }
       const selectCtl = createSelectController();
       const removeStyle = injectStyle('panel', CSS);
 
@@ -216,8 +230,332 @@ export function createPanelFeature() {
             })
           : s.kind === 'color'
             ? colorCtl(s, off, labelId, descId)
-            : switchCtl(s, off, labelId, descId));
+            : s.kind === 'model-ref'
+              ? el('div', { class: 'flex items-center gap-2' },
+                  el('span', { class: 'text-sm text-secondary-foreground truncate max-w-[180px]', 'data-agy-lite-setting': s.key }, formatModelRefLabel(settings[s.key])),
+                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; loadProviders(); render(); } }, 'Chọn…'))
+              : switchCtl(s, off, labelId, descId));
         return rowEl(s.label + (missing ? ' (chưa có)' : ''), s.description, ctl, { off, id: s.key });
+      }
+
+      function formatModelRefLabel(ref) {
+        if (!ref || typeof ref !== 'string' || !ref.includes('::')) return 'Chưa chọn';
+        const sep = ref.indexOf('::');
+        const pid = ref.slice(0, sep);
+        const m = ref.slice(sep + 2);
+        const p = provState.providers.find((x) => x.id === pid);
+        return p ? `${p.name} / ${m}` : m;
+      }
+
+      function loadProviders() {
+        const seq = ++provSeq;
+        provState = { ...provState, status: 'loading', err: '' };
+        let req;
+        try { req = Promise.resolve(rpc.call('providers.list', {})); } catch (e) { req = Promise.reject(e); }
+        req.then((data) => {
+          if (seq !== provSeq) return;
+          provState = {
+            status: 'done',
+            providers: Array.isArray(data?.providers) ? data.providers : [],
+            presets: Array.isArray(data?.presets) ? data.presets : [],
+            err: '',
+            notice: provState.notice,
+          };
+          render();
+        }, (e) => {
+          if (seq !== provSeq) return;
+          provState = { ...provState, status: 'error', err: String(e?.message ?? e) };
+          render();
+        });
+      }
+
+      function openProviderForm(existing = null) {
+        provForm = existing
+          ? {
+              id: existing.id,
+              name: existing.name,
+              protocol: existing.protocol,
+              baseUrl: existing.baseUrl,
+              apiKey: '',
+              hasSavedKey: existing.hasApiKey,
+              apiKeyPreview: existing.apiKeyPreview || '',
+              showKey: false,
+              modelsText: (existing.models || []).join('\n'),
+              fetchedModels: [],
+              busy: false,
+              msg: '',
+              msgTone: 'info',
+            }
+          : {
+              id: '',
+              name: '',
+              protocol: 'openai',
+              baseUrl: 'https://api.openai.com/v1',
+              apiKey: '',
+              hasSavedKey: false,
+              apiKeyPreview: '',
+              showKey: false,
+              modelsText: '',
+              fetchedModels: [],
+              busy: false,
+              msg: '',
+              msgTone: 'info',
+            };
+        render();
+      }
+
+      function hostOf(url) {
+        try { return new URL(url).host; } catch { return url || ''; }
+      }
+
+      function providersBody() {
+        const out = [];
+        const addBtn = el('button', {
+          type: 'button',
+          class: C.btn,
+          'data-agy-lite-provider-add': true,
+          onclick: () => openProviderForm(null),
+        }, '+ Thêm nhà cung cấp');
+        out.push(el('div', { class: 'flex items-center justify-between gap-2' },
+          el('span', { class: 'text-sm text-muted-foreground' }, 'API key được lưu cục bộ (chế độ 0600) và không bao giờ gửi ra ngoài giao diện.'),
+          addBtn));
+
+        if (provState.notice) {
+          out.push(el('div', { class: 'text-sm text-secondary-foreground', 'data-agy-lite-provider-notice': true }, provState.notice));
+        }
+        if (provState.err) {
+          out.push(el('div', { class: 'text-sm', style: 'color: var(--destructive, #e5534b)' }, `Lỗi: ${provState.err}`));
+        }
+
+        if (provForm) {
+          const f = provForm;
+          const presetBar = provState.presets.length
+            ? el('div', { class: 'flex flex-wrap gap-1.5' },
+                provState.presets.map((pr) => el('button', {
+                  type: 'button',
+                  class: 'px-2 py-1 rounded-md text-xs border border-border bg-secondary text-secondary-foreground hover:text-foreground cursor-pointer',
+                  'data-agy-lite-preset': pr.id,
+                  onclick: () => {
+                    f.protocol = pr.protocol;
+                    f.baseUrl = pr.baseUrl;
+                    if (!f.id) f.name = pr.id === 'custom' ? '' : pr.label;
+                    if (!f.modelsText && pr.placeholderModel && pr.id !== 'custom') f.modelsText = pr.placeholderModel;
+                    f.msg = '';
+                    render();
+                  },
+                }, pr.label)))
+            : null;
+
+          const nameInput = el('input', {
+            type: 'text', class: INPUT_CLS, value: f.name, placeholder: 'Ví dụ: OpenRouter, DeepSeek, Ollama…',
+            'data-agy-lite-prov-name': true,
+            oninput: (ev) => { f.name = ev.target.value ?? ''; },
+          });
+          const urlInput = el('input', {
+            type: 'text', class: INPUT_CLS, value: f.baseUrl, placeholder: 'https://api.openai.com/v1',
+            'data-agy-lite-prov-url': true,
+            oninput: (ev) => { f.baseUrl = ev.target.value ?? ''; },
+          });
+          const keyInput = el('input', {
+            type: f.showKey ? 'text' : 'password',
+            class: INPUT_CLS,
+            value: f.apiKey,
+            placeholder: f.hasSavedKey ? `Đã lưu (${f.apiKeyPreview}) — để trống để giữ nguyên` : 'sk-… (để trống nếu dùng Ollama/LM Studio local)',
+            'data-agy-lite-prov-key': true,
+            oninput: (ev) => { f.apiKey = ev.target.value ?? ''; },
+          });
+          const modelsInput = el('textarea', {
+            class: TEXTAREA_CLS,
+            placeholder: 'Mỗi dòng hoặc phân cách dấu phẩy 1 model ID…',
+            'data-agy-lite-prov-models': true,
+            oninput: (ev) => { f.modelsText = ev.target.value ?? ''; },
+          }, f.modelsText);
+
+          const toggleModelChip = (m) => {
+            const cur = f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
+            const idx = cur.indexOf(m);
+            if (idx >= 0) cur.splice(idx, 1);
+            else cur.push(m);
+            f.modelsText = cur.join('\n');
+            render();
+          };
+          const selectedModels = new Set(f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean));
+
+          const formCard = el('div', {
+            class: 'agy-card bg-transparent rounded-xl border border-border p-4 flex flex-col gap-3',
+            'data-agy-lite-provider-form': true,
+          },
+            el('div', { class: 'font-medium' }, f.id ? 'Sửa nhà cung cấp' : 'Thêm nhà cung cấp mới'),
+            presetBar ? el('div', { class: 'flex flex-col gap-1' }, el('span', { class: 'text-xs text-muted-foreground' }, 'Chọn nhanh preset'), presetBar) : null,
+            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-xs text-muted-foreground' }, 'Tên hiển thị'), nameInput),
+            el('div', { class: 'flex items-center justify-between gap-2' },
+              el('span', { class: 'text-xs text-muted-foreground' }, 'Giao thức'),
+              selectCtl.renderTrigger({
+                key: 'provProtocol',
+                value: f.protocol,
+                options: PROTOCOL_OPTIONS,
+                disabled: f.busy,
+                onSelect: (val) => { f.protocol = val; render(); },
+              })),
+            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-xs text-muted-foreground' }, 'Base URL'), urlInput),
+            el('div', { class: 'flex flex-col gap-1' },
+              el('label', { class: 'text-xs text-muted-foreground' }, 'API Key'),
+              el('div', { class: 'flex items-center gap-1.5' },
+                keyInput,
+                el('button', {
+                  type: 'button', class: C.btn,
+                  onclick: () => { f.showKey = !f.showKey; render(); },
+                }, f.showKey ? 'Ẩn' : 'Hiện'))),
+            el('div', { class: 'flex flex-col gap-1' },
+              el('div', { class: 'flex items-center justify-between gap-2' },
+                el('label', { class: 'text-xs text-muted-foreground' }, 'Danh sách Model'),
+                el('button', {
+                  type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-fetch-models': true,
+                  onclick: async () => {
+                    f.busy = true; f.msg = 'Đang tải danh sách model…'; f.msgTone = 'info'; render();
+                    try {
+                      const r = await rpc.call('providers.models', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey });
+                      if (r?.ok) {
+                        f.fetchedModels = r.models || [];
+                        if (!f.modelsText.trim() && f.fetchedModels.length) f.modelsText = f.fetchedModels.slice(0, 10).join('\n');
+                        f.msg = `Đã tải ${f.fetchedModels.length} model.`; f.msgTone = 'ok';
+                      } else {
+                        f.msg = r?.error || 'Không tải được danh sách model.'; f.msgTone = 'error';
+                      }
+                    } catch (e) {
+                      f.msg = String(e?.message ?? e); f.msgTone = 'error';
+                    } finally { f.busy = false; render(); }
+                  },
+                }, 'Tải model')),
+              modelsInput,
+              f.fetchedModels.length
+                ? el('div', { class: 'flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1' },
+                    f.fetchedModels.slice(0, 40).map((m) => el('button', {
+                      type: 'button',
+                      class: `px-2 py-0.5 rounded text-xs border cursor-pointer ${selectedModels.has(m) ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border'}`,
+                      onclick: () => toggleModelChip(m),
+                    }, m)))
+                : null),
+            f.msg ? el('div', {
+              class: 'text-xs',
+              'data-agy-lite-prov-msg': true,
+              style: f.msgTone === 'error' ? 'color: var(--destructive, #e5534b)' : (f.msgTone === 'ok' ? 'color: #22c55e' : ''),
+            }, f.msg) : null,
+            el('div', { class: 'flex items-center justify-end gap-2 pt-1' },
+              el('button', {
+                type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-test': true,
+                onclick: async () => {
+                  f.busy = true; f.msg = 'Đang kiểm tra kết nối…'; f.msgTone = 'info'; render();
+                  try {
+                    const firstModel = f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).find(Boolean) || '';
+                    const r = await rpc.call('providers.test', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey, model: firstModel });
+                    if (r?.ok) {
+                      f.msg = `Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`; f.msgTone = 'ok';
+                    } else {
+                      f.msg = r?.error || 'Kiểm tra kết nối thất bại.'; f.msgTone = 'error';
+                    }
+                  } catch (e) {
+                    f.msg = String(e?.message ?? e); f.msgTone = 'error';
+                  } finally { f.busy = false; render(); }
+                },
+              }, 'Kiểm tra kết nối'),
+              el('button', { type: 'button', class: C.btn, disabled: f.busy, onclick: () => { provForm = null; render(); } }, 'Hủy'),
+              el('button', {
+                type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-save': true,
+                onclick: async () => {
+                  f.busy = true; f.msg = ''; render();
+                  try {
+                    const r = await rpc.call('providers.upsert', {
+                      id: f.id || undefined,
+                      name: f.name,
+                      protocol: f.protocol,
+                      baseUrl: f.baseUrl,
+                      apiKey: f.apiKey,
+                      models: f.modelsText,
+                    });
+                    if (!r?.ok) {
+                      f.msg = r?.error || 'Không lưu được nhà cung cấp.'; f.msgTone = 'error'; f.busy = false; render();
+                      return;
+                    }
+                    provForm = null;
+                    provState.notice = `Đã lưu nhà cung cấp "${r.provider.name}".`;
+                    if (!settings.externalDefaultModel && r.provider.models?.length) {
+                      await change({ externalDefaultModel: `${r.provider.id}::${r.provider.models[0]}` });
+                    }
+                    loadProviders();
+                  } catch (e) {
+                    f.msg = String(e?.message ?? e); f.msgTone = 'error'; f.busy = false; render();
+                  }
+                },
+              }, 'Lưu')));
+          out.push(formCard);
+        }
+
+        if (provState.status === 'loading' && !provState.providers.length) {
+          out.push(muted('Đang tải danh sách nhà cung cấp…'));
+        } else {
+          const rows = provState.providers.length
+            ? provState.providers.map((p) => {
+                const sub = `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)} · ${(p.models || []).length} model · ${p.hasApiKey ? `Key ${p.apiKeyPreview}` : 'Không cần key'}`;
+                return rowEl(p.name, sub, el('div', { class: 'flex items-center gap-1.5' },
+                  el('button', {
+                    type: 'button', class: C.btn, 'data-agy-lite-prov-test-row': p.id,
+                    onclick: async () => {
+                      provState.notice = `Đang kiểm tra ${p.name}…`; render();
+                      try {
+                        const r = await rpc.call('providers.test', { id: p.id, model: p.models?.[0] || '' });
+                        provState.notice = r?.ok
+                          ? `${p.name}: Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`
+                          : `${p.name}: ${r?.error || 'Thất bại'}`;
+                      } catch (e) { provState.notice = `${p.name}: ${e?.message ?? e}`; }
+                      render();
+                    },
+                  }, 'Kiểm tra'),
+                  el('button', {
+                    type: 'button', class: C.btn, 'data-agy-lite-prov-edit': p.id,
+                    onclick: () => openProviderForm(p),
+                  }, 'Sửa'),
+                  el('button', {
+                    type: 'button', class: C.btn, 'data-agy-lite-prov-del': p.id,
+                    onclick: async () => {
+                      await rpc.call('providers.delete', { id: p.id });
+                      if ((settings.externalDefaultModel || '').startsWith(`${p.id}::`)) {
+                        settings = { ...settings, externalDefaultModel: '' };
+                        applySettings?.(settings);
+                      }
+                      provState.notice = `Đã xóa nhà cung cấp "${p.name}".`;
+                      loadProviders();
+                    },
+                  }, 'Xóa')), { id: `prov-${p.id}` });
+              })
+            : [textRow('Chưa có nhà cung cấp nào. Bấm "+ Thêm nhà cung cấp" để gắn API key.', 0)];
+          out.push(section('Danh sách nhà cung cấp', rows));
+        }
+
+        const modelOptions = [['', 'Chưa chọn', 'Không chỉ định model API ngoài mặc định.']];
+        for (const p of provState.providers) {
+          for (const m of (p.models || [])) {
+            modelOptions.push([`${p.id}::${m}`, `${p.name} / ${m}`, `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)}`]);
+          }
+        }
+        const modeDef = SETTINGS_UI.find((x) => x.key === 'externalMode');
+        const permDef = SETTINGS_UI.find((x) => x.key === 'externalPermission');
+        out.push(section('Sử dụng model API ngoài', [
+          rowEl('Model API mặc định', 'Áp dụng cho chế độ Trực tiếp (0 quota Agy) và Subagent / Orchestrator.',
+            (lid, did) => selectCtl.renderTrigger({
+              key: 'externalDefaultModel',
+              value: settings.externalDefaultModel || '',
+              options: modelOptions,
+              disabled: !settings.enabled || !settings.externalModels,
+              labelId: lid,
+              descId: did,
+              onSelect: (val) => change({ externalDefaultModel: val }),
+            }), { id: 'ext-default-model' }),
+          modeDef ? settingRow(modeDef) : null,
+          permDef ? settingRow(permDef) : null,
+        ].filter(Boolean)));
+
+        return out;
       }
 
       const section = (title, rows) => el('div', { class: 'space-y-2' },
@@ -278,6 +616,7 @@ export function createPanelFeature() {
       function pageBody() {
         const def = PAGES[page];
         if (page === 'stats') return statsBody();
+        if (page === 'providers') return providersBody();
         if (page === 'general') {
           const on = !!settings.enabled;
           const version = ctx.version ?? globalThis.__agyLite?.version;
@@ -310,7 +649,7 @@ export function createPanelFeature() {
         const sel = id === page;
         const n = el('div', { class: 'relative group/nav-item mx-2' },
           el('button', { type: 'button', 'data-agy-lite-nav': id, 'aria-current': sel ? 'page' : null, class: sel ? C.navSel : C.navUns,
-            onclick: () => { page = id; query = ''; searchEl.value = ''; if (id === 'stats') loadStats(); render(); } },
+            onclick: () => { page = id; query = ''; searchEl.value = ''; if (id === 'stats') loadStats(); if (id === 'providers') loadProviders(); render(); } },
           el('span', { class: sel ? C.navSelSpan : C.navUnsSpan }, label)));
         return n;
       }
@@ -356,10 +695,20 @@ export function createPanelFeature() {
         syncEntry();
       }
 
-      function open() {
-        if (overlay) return;
+      function open(initialPage = 'general') {
+        if (overlay) {
+          if (initialPage && PAGES[initialPage] && page !== initialPage) {
+            page = initialPage;
+            query = '';
+            if (searchEl) searchEl.value = '';
+            if (page === 'stats') loadStats();
+            if (page === 'providers') loadProviders();
+            render();
+          }
+          return;
+        }
         query = '';
-        page = 'general';
+        page = PAGES[initialPage] ? initialPage : 'general';
         searchEl = el('input', { type: 'text', class: C.search, placeholder: 'Tìm cài đặt', 'aria-label': 'Tìm cài đặt', 'data-agy-lite-search': true,
           oninput: (ev) => { query = ev.target.value ?? ''; render(); } });
         const version = ctx.version ?? globalThis.__agyLite?.version;
@@ -396,15 +745,21 @@ export function createPanelFeature() {
         };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);
+        if (page === 'stats') loadStats();
+        if (page === 'providers') loadProviders();
         render();
         syncEntry();
       }
 
-      function toggle() { if (overlay) close(); else open(); }
+      function toggle() { if (overlay) close(); else open('general'); }
+
+      const onOpenEvent = (ev) => { open(ev?.detail?.page || 'general'); };
+      document.addEventListener?.('agy-lite:open-panel', onOpenEvent);
 
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);
       return () => {
+        document.removeEventListener?.('agy-lite:open-panel', onOpenEvent);
         unsub();
         close();
         document.querySelector(ENTRY)?.remove();

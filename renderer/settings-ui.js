@@ -37,6 +37,25 @@ export const SETTINGS_UI = [
       [1000000, '1M', 'Giữ lịch sử dài tối đa trước khi nén.'],
     ],
   },
+  { group: 'Agent', key: 'externalModels', label: 'Model API ngoài', description: 'Cho phép gắn API key ngoài (OpenAI, Anthropic, Gemini, OpenRouter, Ollama…) để dùng trực tiếp hoặc làm subagent.', kind: T },
+  {
+    group: 'Agent', key: 'externalMode', label: 'Chế độ dùng API ngoài', description: 'Chọn dùng Antigravity mặc định, chạy trực tiếp bằng API key (0 quota Agy), hoặc Orchestrator giao việc cho subagent ngoài.', kind: 'select', dependsOn: 'externalModels',
+    options: [
+      ['native', 'Mặc định (Antigravity)', 'Dùng model và quota Antigravity như bình thường.'],
+      ['direct', 'Trực tiếp bằng API key (0 quota Agy)', 'Gửi thẳng tới model API ngoài trong ngăn chat trực tiếp, không tốn quota Antigravity.'],
+      ['orchestrator', 'Orchestrator / Subagent ngoài', 'Antigravity điều phối và giao việc cho model API ngoài qua MCP.'],
+    ],
+  },
+  { group: 'Agent', key: 'externalSubagents', label: 'Cho phép Subagent ngoài (MCP)', description: 'Cho phép Antigravity gọi model API ngoài qua công cụ MCP external_ask và external_worker_run.', kind: T, dependsOn: 'externalModels' },
+  {
+    group: 'Agent', key: 'externalPermission', label: 'Quyền công cụ của model ngoài', description: 'Giới hạn quyền tối đa khi model API ngoài thao tác trong workspace.', kind: 'select', dependsOn: 'externalModels',
+    options: [
+      ['read-only', 'Chỉ đọc', 'Chỉ cho phép đọc và tìm kiếm file trong workspace.'],
+      ['workspace-write', 'Đọc & sửa file', 'Cho phép đọc, tìm kiếm và chỉnh sửa file trong workspace.'],
+      ['workspace-exec', 'Đọc, sửa & chạy lệnh', 'Cho phép đọc, sửa file và chạy lệnh terminal trong workspace.'],
+    ],
+  },
+  { group: 'Agent', key: 'externalDefaultModel', label: 'Model API mặc định', description: 'Model dùng cho chế độ API trực tiếp và Subagent ngoài (quản lý ở mục Nhà cung cấp API).', kind: 'model-ref', dependsOn: 'externalModels' },
   { group: 'Hội thoại', key: 'branching', label: 'Phân nhánh hội thoại', description: 'Thêm mục Phân nhánh vào menu hội thoại và nút ở chân mỗi câu trả lời.', kind: T },
   { group: 'Hội thoại', key: 'messageEdit', label: 'Sửa tin nhắn', description: 'Sửa tin nhắn của bạn ngay tại chỗ rồi tạo lại từ lượt đó.', kind: T },
   { group: 'Hội thoại', key: 'fileMenu', label: 'Menu chuột phải cho file', description: 'Chuột phải vào liên kết file trong chat hoặc cây Files để mở bằng ứng dụng, mở thư mục, sao chép đường dẫn hoặc đính kèm.', kind: T },

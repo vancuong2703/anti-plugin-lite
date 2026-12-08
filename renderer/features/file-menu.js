@@ -174,6 +174,7 @@ export const fileMenuFeature = {
   settingKey: 'fileMenu',
   requires: [],
   mount(ctx) {
+    const callRpc = (m, p) => (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc.call(m, p));
     const removeStyle = injectStyle('file-menu', CSS);
     let menuEl = null;
     let submenuEl = null;
@@ -209,7 +210,7 @@ export const fileMenuFeature = {
     async function loadApps() {
       if (cachedApps) return cachedApps;
       if (!appsPromise) {
-        appsPromise = ctx.rpc('file.openWithList', {})
+        appsPromise = callRpc('file.openWithList', {})
           .then((res) => { cachedApps = Array.isArray(res?.apps) ? res.apps : []; return cachedApps; })
           .catch((err) => { appsPromise = null; throw err; });
       }
@@ -252,7 +253,7 @@ export const fileMenuFeature = {
             ev.stopPropagation();
             closeMenu();
             try {
-              await ctx.rpc('file.openWith', { uri: hit.uri, appId: app.id });
+              await callRpc('file.openWith', { uri: hit.uri, appId: app.id });
             } catch (err) {
               const msg = String(err?.message ?? err);
               showToast(msg.includes('RUNNABLE_FILE_BLOCKED')
@@ -287,7 +288,7 @@ export const fileMenuFeature = {
           ev.stopPropagation();
           closeMenu();
           try {
-            const info = await ctx.rpc('file.attach', { uri: hit.uri });
+            const info = await callRpc('file.attach', { uri: hit.uri });
             const res = await attachFileToComposer(info, hit.el, ctx.caps.lexical);
             if (!res.ok) showToast('Không thể đính kèm vào ô nhập chat.');
             else showToast('Đã đính kèm vào chat.');
@@ -323,7 +324,7 @@ export const fileMenuFeature = {
           ev.stopPropagation();
           closeMenu();
           try {
-            await ctx.rpc('file.reveal', { uri: hit.uri });
+            await callRpc('file.reveal', { uri: hit.uri });
           } catch {
             showToast('Không thể mở thư mục chứa file.');
           }
@@ -340,7 +341,7 @@ export const fileMenuFeature = {
           ev.stopPropagation();
           closeMenu();
           try {
-            const res = await ctx.rpc('file.path', { uri: hit.uri });
+            const res = await callRpc('file.path', { uri: hit.uri });
             if (res?.path && globalThis.navigator?.clipboard?.writeText) {
               await globalThis.navigator.clipboard.writeText(res.path);
               showToast('Đã sao chép đường dẫn');

@@ -202,14 +202,14 @@ test('backdrop click closes; click inside dialog does not', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('nav shows 7 items, general selected with toggle and "Không có."', async () => {
+test('nav shows 8 items, general selected with toggle and "Không có."', async () => {
   const env = setup();
   const m = mountPanel(env, { registry: { registeredKeys: () => ['outline'], unavailable: () => [] }, version: '1.2.3' });
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     const items = navItems(panel);
-    assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'stats', 'import']);
+    assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'providers', 'stats', 'import']);
     assert.deepEqual(items.filter((n) => n.attrs['aria-current'] === 'page').map((n) => n.attrs['data-agy-lite-nav']), ['general']);
     assert.ok(find(panel, '[aria-label="Đóng"]'));
     assert.ok(find(panel, '[data-agy-lite-search]'));
@@ -512,4 +512,56 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     assert.ok('disabled' in cIn.attrs);
     assert.ok('disabled' in find(cIn.parentNode, '[data-agy-lite-color-preset="#3b82f6"]').attrs);
   } finally { mOff.un(); mOff.restore(); }
+});
+
+test('providers page: lists providers, applies preset, tests, saves, and deletes', async () => {
+  const env = setup();
+  const providers = [];
+  const calls = [];
+  const rpc = {
+    call: async (method, params) => {
+      calls.push([method, params]);
+      if (method === 'providers.list') {
+        return {
+          providers: [...providers],
+          presets: [{ id: 'openrouter', label: 'OpenRouter', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1', placeholderModel: 'anthropic/claude-sonnet-4' }],
+        };
+      }
+      if (method === 'providers.test') return { ok: true, latencyMs: 42, modelsCount: 2 };
+      if (method === 'providers.upsert') {
+        const saved = { id: 'prov_1', name: params.name, protocol: params.protocol, baseUrl: params.baseUrl, hasApiKey: true, apiKeyPreview: 'sk-o…9999', models: ['anthropic/claude-sonnet-4'] };
+        providers.splice(0, providers.length, saved);
+        return { ok: true, provider: saved };
+      }
+      if (method === 'providers.delete') {
+        providers.length = 0;
+        return { ok: true, removed: true };
+      }
+      if (method === 'settings.set') return { enabled: true, externalModels: true, externalMode: 'native', externalPermission: 'workspace-write', ...params.patch };
+      return { ok: true };
+    },
+  };
+  const m = mountPanel(env, {
+    rpc,
+    settings: { enabled: true, externalModels: true, externalMode: 'native', externalDefaultModel: '', externalPermission: 'workspace-write' },
+  });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'providers').click();
+    await tick(); await tick();
+    find(panel, '[data-agy-lite-provider-add]').click();
+    find(panel, '[data-agy-lite-preset="openrouter"]').click();
+    assert.equal(find(panel, '[data-agy-lite-prov-name]').attrs.value, 'OpenRouter');
+    assert.equal(find(panel, '[data-agy-lite-prov-url]').attrs.value, 'https://openrouter.ai/api/v1');
+    find(panel, '[data-agy-lite-prov-test]').click();
+    await tick(); await tick();
+    assert.match(find(panel, '[data-agy-lite-prov-msg]').textContent, /Kết nối thành công/);
+    find(panel, '[data-agy-lite-prov-save]').click();
+    await tick(); await tick(); await tick();
+    assert.ok(find(panel, '[data-agy-lite-prov-del="prov_1"]'));
+    find(panel, '[data-agy-lite-prov-del="prov_1"]').click();
+    await tick(); await tick();
+    assert.equal(find(panel, '[data-agy-lite-prov-del="prov_1"]'), null);
+  } finally { m.un(); m.restore(); }
 });

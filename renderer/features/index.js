@@ -14,6 +14,7 @@ import { branchingFeature } from './branching.js';
 import { messageEditFeature } from './message-edit.js';
 import { fileMenuFeature } from './file-menu.js';
 import { runningGroupFeature } from './running-group.js';
+import { externalModelFeature } from './external-model.js';
 
 export const FEATURES = [
   createPanelFeature(),
@@ -31,4 +32,5 @@ export const FEATURES = [
   messageEditFeature,
   fileMenuFeature,
   runningGroupFeature,
+  externalModelFeature,
 ];
