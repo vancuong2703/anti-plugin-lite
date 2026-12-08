@@ -1,3 +1,4 @@
+// Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-ui.js
 import { injectStyle } from '../core/dom.js';
 
 const H = 'html[data-agy-lite-outline]';
