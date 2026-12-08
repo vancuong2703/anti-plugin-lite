@@ -49,11 +49,18 @@ function duration(raw, compact) {
 function format(t, m) {
   if (typeof t === 'string') return t.replace(/\$(\d+)/g, (_, i) => m[i] || '');
   if ('group' in t) return m[t.group] || '';
-  if (t.parts) return t.parts.map((p) => format(p, m)).join('');
+  if (t.parts) {
+    const out = t.parts.map((p) => format(p, m));
+    return out.includes(null) ? null : out.join('');
+  }
+  if (t.replace) {
+    const base = format(t.replace, m);
+    return base == null ? null : base.replace(new RegExp('\\b' + t.word + '\\b'), t.with);
+  }
   if (t.equals) return format(t.equals[0], m) === format(t.equals[1], m);
   if ('when' in t) return format(format(t.when, m) ? t.yes : t.no, m);
   if (t.duration) return duration(format(t.duration, m), t.compact);
-  return '';
+  return null;
 }
 
 const HOME_GREETING = /^Welcome back,[ \t](.+?)\.\s*Where should we pick up\?$/i;

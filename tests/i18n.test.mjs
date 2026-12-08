@@ -1,22 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import viRef from '../.ref/agy-powertools/lib/locales/vi.mjs';
 import dict from '../renderer/i18n/vi-dict.js';
 import { createTranslator, EXCLUDE_SELECTOR, i18nViFeature } from '../renderer/features/i18n-vi.js';
 
 const t = createTranslator(dict);
 
-test('translates exact entries verbatim from vi.mjs', () => {
-  for (const k of ['Bottom Panel', 'Dismiss suggestion', 'Hide name and email']) {
-    assert.equal(t(k), viRef.entries[k]);
-    assert.notEqual(t(k), k);
-  }
+test('translates exact entries verbatim', () => {
   assert.equal(t('Bottom Panel'), 'Bảng điều khiển dưới');
+  assert.equal(t('Dismiss suggestion'), 'Bỏ qua gợi ý');
+  assert.equal(t('Hide name and email'), 'Ẩn tên và email');
 });
 
 test('falls back to uiEntries', () => {
-  const [k, v] = Object.entries(viRef.uiEntries).find(([key]) => !Object.hasOwn(viRef.entries, key));
-  assert.equal(t(k), v);
+  assert.equal(Object.hasOwn(dict.entries, 'Choose year'), false);
+  assert.equal(t('Choose year'), 'Chọn năm');
 });
 
 test('preserves leading and trailing whitespace', () => {
@@ -33,6 +30,16 @@ test('patterns substitute captures', () => {
   assert.equal(t('Your plan: Pro'), 'Gói của bạn: Pro');
   assert.equal(t('Welcome back, Lan. Where should we pick up?'), 'Chào mừng trở lại, Lan. Bắt đầu từ đâu?');
   assert.match(t('Resets in 2h 5m'), /^Đặt lại sau 2g 5p$/);
+});
+
+test('replace template translates in/out words', () => {
+  assert.equal(t('Standard list pricing (in/out per 1M) starts Jan 5'), 'Bảng giá chuẩn (vào/ra per 1M) áp dụng từ Jan 5');
+});
+
+test('unknown template node falls back to null', () => {
+  const tr = createTranslator({ entries: {}, patterns: [['^q (.+)$', { bogus: 1 }], ['^p (.+)$', { parts: ['a', { bogus: 1 }] }]] });
+  assert.equal(tr('q x'), null);
+  assert.equal(tr('p x'), null);
 });
 
 test('cache is capped and still correct', () => {
