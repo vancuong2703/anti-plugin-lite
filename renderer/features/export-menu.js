@@ -70,6 +70,7 @@ export const exportMenuFeature = {
   mount(ctx) {
     let lastId = null;
     let lastRow = null;
+    let lastAt = 0;
     let toast = null;
     let toastTimer = null;
 
@@ -94,24 +95,29 @@ export const exportMenuFeature = {
     }
 
     async function run(id, title) {
+      // Open the picker first (keeps user activation); cancel => no RPC at all.
+      let handle = null;
       const handleP = openPicker(safeName(title, id));
+      if (handleP) {
+        try {
+          handle = await handleP;
+        } catch (e) {
+          if (e?.name === 'AbortError') return;
+          if (e?.name !== 'SecurityError' && e?.name !== 'NotAllowedError') {
+            showToast(`Không xuất được: ${e?.message ?? e}`);
+            return;
+          }
+        }
+      }
       let res;
       try {
         res = await ctx.rpc.call('export.markdown', { id, title }, { timeoutMs: 60000 });
       } catch (e) {
+        if (handle) { try { await handle.remove?.(); } catch { /* ignore */ } }
         showToast(`Không xuất được: ${e?.message ?? e}`);
         return;
       }
       try {
-        let handle = null;
-        if (handleP) {
-          try {
-            handle = await handleP;
-          } catch (e) {
-            if (e?.name === 'AbortError') return;
-            if (e?.name !== 'SecurityError' && e?.name !== 'NotAllowedError') throw e;
-          }
-        }
         if (handle) {
           const w = await handle.createWritable();
           await w.write(res.markdown);
@@ -121,7 +127,6 @@ export const exportMenuFeature = {
         }
         showToast(`Đã lưu ${res.filename}`);
       } catch (e) {
-        if (e?.name === 'AbortError') return;
         showToast(`Không xuất được: ${e?.message ?? e}`);
       }
     }
@@ -130,15 +135,14 @@ export const exportMenuFeature = {
       const row = ev.target?.closest?.(ROW_SEL);
       if (!row) return;
       const id = row.getAttribute('data-cascade-id');
-      if (id) { lastId = id; lastRow = row; }
+      if (id) { lastId = id; lastRow = row; lastAt = Date.now(); }
     }
 
     function inject(menu) {
       if (!menu.querySelector(RENAME_SEL) || menu.querySelector(`[${MARK}]`)) return;
-      const anchor = rowForMenu(menu);
-      const id = anchor?.getAttribute?.('data-cascade-id') || lastId;
+      const rowEl = rowForMenu(menu, { row: lastRow, at: lastAt });
+      const id = rowEl?.getAttribute?.('data-cascade-id');
       if (!id) return;
-      const rowEl = anchor?.getAttribute?.('data-cascade-id') ? anchor : lastRow;
       const title = titleFromStore(ctx.caps?.store, id) ?? titleFromRow(rowEl) ?? id;
       const item = el('div', {
         role: 'menuitem',

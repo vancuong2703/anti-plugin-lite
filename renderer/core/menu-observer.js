@@ -40,9 +40,10 @@ export function subscribeMenus(fn) {
   };
 }
 
-// The row whose trigger opened this menu: the element whose aria-controls matches the menu id
-// (or the menu's aria-labelledby), else any row with an expanded/open trigger. Null when unknown.
-export function rowForMenu(menu) {
+// Row a menu belongs to. Order: exact trigger match (aria-controls / aria-labelledby), then the row of a
+// pointerdown/contextmenu within the last 3 s ({row, at}), then the single open row if exactly one exists.
+// Returns null when ambiguous.
+export function rowForMenu(menu, recent = null, now = Date.now()) {
   try {
     const q = (sel) => [...(document.querySelectorAll?.(sel) ?? [])];
     const id = menu?.getAttribute?.('id');
@@ -61,14 +62,13 @@ export function rowForMenu(menu) {
         }
       }
     }
-    for (const t of q('[aria-expanded="true"]')) {
+    if (recent?.row && now - recent.at <= 3000) return recent.row;
+    const open = new Set();
+    for (const t of [...q('[aria-expanded="true"]'), ...q('[data-state="open"]')]) {
       const r = t.closest?.(ROW_SEL);
-      if (r) return r;
+      if (r) open.add(r);
     }
-    for (const t of q('[data-state="open"]')) {
-      const r = t.closest?.(ROW_SEL);
-      if (r) return r;
-    }
+    if (open.size === 1) return [...open][0];
   } catch { /* ignore */ }
   return null;
 }

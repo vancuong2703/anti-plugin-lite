@@ -253,6 +253,8 @@ test('E4: picker opens synchronously in click, before the RPC resolves', async (
     exportMenuFeature.mount(t.ctx);
     const A = row(doc, 'aaa', 'T'); doc.listeners.get('pointerdown')({ target: A.kebab });
     const m = menu(doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click();
+    assert.deepEqual(order, ['picker']);
+    await t.flush();
     assert.deepEqual(order, ['picker', 'rpc']);
     assert.deepEqual(t.calls[0][1], { id: 'aaa', title: 'T' });
     resolveRpc({ filename: 'x.md', markdown: '# x' });
@@ -287,5 +289,46 @@ test('M1: menu acts on the row whose trigger controls it, not the last pointer r
     m.querySelector('[data-agy-lite-export]').click();
     await t.flush();
     assert.equal(t.calls[0][1].id, 'bbb');
+  } finally { t.restore(); }
+});
+
+test('I1: cancelled picker -> no RPC; RPC failure removes the empty file and writes nothing', async () => {
+  let t = setup({ picker: async () => { throw Object.assign(new Error('x'), { name: 'AbortError' }); } });
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(t.doc, 'aaa', 'T'); t.doc.listeners.get('pointerdown')({ target: A.kebab });
+    const m = menu(t.doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click();
+    await t.flush(); await t.flush();
+    assert.equal(t.calls.length, 0);
+  } finally { t.restore(); }
+
+  const log = [];
+  const picker = async () => ({ remove: async () => log.push('remove'), createWritable: async () => { log.push('write'); return { write: async () => {}, close: async () => {} }; } });
+  t = setup({ picker, rpc: async () => { throw new Error('TIMEOUT'); } });
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(t.doc, 'aaa', 'T'); t.doc.listeners.get('pointerdown')({ target: A.kebab });
+    const m = menu(t.doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click();
+    await t.flush(); await t.flush();
+    assert.deepEqual(log, ['remove']);
+    assert.equal(t.doc.body.querySelector('[data-agy-lite-toast]').textContent, 'Không xuất được: TIMEOUT');
+  } finally { t.restore(); }
+});
+
+test('I2: exact aria-controls beats stale open row; ambiguous open rows -> no item', async () => {
+  const t = setup(); const { doc } = t;
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(doc, 'aaa', 'A'); const B = row(doc, 'bbb', 'B');
+    A.kebab.setAttribute('aria-expanded', 'true'); // stale open row, listed first
+    B.kebab.setAttribute('aria-controls', 'm9');
+    const m = menu(doc); m.setAttribute('id', 'm9'); t.fire([m]);
+    m.querySelector('[data-agy-lite-export]').click();
+    await t.flush();
+    assert.equal(t.calls[0][1].id, 'bbb');
+    m.remove();
+    B.kebab.attrs.delete('aria-controls'); B.kebab.setAttribute('aria-expanded', 'true');
+    const m2 = menu(doc); t.fire([m2]); // two open rows, no pointer, no exact match
+    assert.equal(m2.querySelector('[data-agy-lite-export]'), null);
   } finally { t.restore(); }
 });

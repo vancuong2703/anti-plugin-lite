@@ -162,6 +162,7 @@ export const branchingFeature = {
     const service = ctx.caps.service;
     let lastId = null;
     let lastRow = null;
+    let lastAt = 0;
     let toast = null;
     let toastTimer = null;
     const timers = new Set();
@@ -234,16 +235,14 @@ export const branchingFeature = {
       const row = ev.target?.closest?.(ROW_SEL);
       if (!row) return;
       const id = row.getAttribute?.('data-cascade-id');
-      if (id) { lastId = id; lastRow = row; }
+      if (id) { lastId = id; lastRow = row; lastAt = Date.now(); }
     }
 
     function injectMenu(menu) {
       if (!menu.querySelector?.(RENAME_SEL) || menu.querySelector?.(`[${MENU_MARK}]`)) return;
-      const anchor = rowForMenu(menu);
-      const anchorId = anchor?.getAttribute?.('data-cascade-id');
-      const id = anchorId || lastId;
+      const rowRef = rowForMenu(menu, { row: lastRow, at: lastAt });
+      const id = rowRef?.getAttribute?.('data-cascade-id');
       if (!id) return;
-      const rowRef = anchorId ? anchor : lastRow;
       const item = el('div', {
         role: 'menuitem',
         class: ITEM_CLASS,
