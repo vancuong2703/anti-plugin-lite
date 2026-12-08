@@ -656,7 +656,7 @@ export function createPanelFeature() {
         stats = { status: 'loading', data: null, err: '' };
         const range = statsRange;
         let req;
-        try { req = Promise.resolve(rpc.call('stats.usage', { range })); } catch (e) { req = Promise.reject(e); }
+        try { req = Promise.resolve(rpc.call('stats.usage', { range }, { timeoutMs: 130000 })); } catch (e) { req = Promise.reject(e); }
         req.then((data) => {
           if (seq !== statsSeq) return;
           stats = { status: 'done', data, err: '' };

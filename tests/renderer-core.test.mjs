@@ -256,3 +256,10 @@ test('watchCapabilities: trigger appearing after the initial attempts still reso
   assert.equal(calls.length, 2);
   assert.equal(calls[1].service, service);
 });
+
+test('rpc: per-call timeoutMs overrides the default (E7)', async () => {
+  const rpc = createRpcClient({ host: () => {}, timeoutMs: 1000 });
+  const t0 = Date.now();
+  await assert.rejects(rpc.call('health', {}, { timeoutMs: 30 }), /TIMEOUT/);
+  assert.ok(Date.now() - t0 < 500);
+});

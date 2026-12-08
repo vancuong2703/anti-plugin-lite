@@ -208,3 +208,23 @@ test('native context window breakdown renders above totals and subagents; fallba
   assert.doesNotMatch(tOff.pop().textContent, /Token của hội thoại này/);
   tOff.un();
 });
+
+test('subagents.stats failure keeps the token section (M6)', async () => {
+  const rpc = async (m) => { if (m === 'subagents.stats') throw new Error('nope'); return okRpc(m); };
+  const t = setup({ rpc, summaries: subs });
+  t.fire('click', { target: t.item });
+  await t.flush();
+  const txt = t.pop().textContent;
+  assert.match(txt, /Tổng4\.0K/);
+  assert.match(txt, /Lỗi: nope/);
+});
+
+test('session.state failure keeps the subagent section (M6)', async () => {
+  const rpc = async (m, p) => { if (m === 'session.state') throw new Error('sfail'); return okRpc(m, p); };
+  const t = setup({ rpc, summaries: subs });
+  t.fire('click', { target: t.item });
+  await t.flush();
+  const txt = t.pop().textContent;
+  assert.match(txt, /Lỗi: sfail/);
+  assert.match(txt, /Opus · Tìm file/);
+});

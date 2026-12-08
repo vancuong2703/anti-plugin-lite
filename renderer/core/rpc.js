@@ -3,7 +3,8 @@ export function createRpcClient({ host, timeoutMs = 15000 } = {}) {
   const pending = new Map();
   let nextId = 1;
 
-  function call(method, params) {
+  function call(method, params, opts) {
+    const limit = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : timeoutMs;
     return new Promise((resolve, reject) => {
       const send = host ?? globalThis.__agyLiteHost;
       if (typeof send !== 'function') return reject(new Error('NO_HOST'));
@@ -11,7 +12,7 @@ export function createRpcClient({ host, timeoutMs = 15000 } = {}) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error('TIMEOUT'));
-      }, timeoutMs);
+      }, limit);
       pending.set(id, { resolve, reject, timer });
       try {
         send(JSON.stringify({ id, method, params }));
