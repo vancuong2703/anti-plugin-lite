@@ -699,8 +699,9 @@ export const externalModelFeature = {
       if (!inputBox) return false;
       if (document.querySelector?.(`[${EDIT_TARGET_ATTR}]`)) return false;
       if (inputBox.closest?.(`[${EDIT_SLOT_ATTR}], [role="dialog"]`)) return false;
-      const main = document.querySelector?.(INPUT_BOX_SEL);
-      return !main || main === inputBox;
+      // Structural: the main composer lives in the card that holds the model selector trigger.
+      const card = inputBox.closest?.('.surface-composer-card');
+      return Boolean(card?.querySelector?.('[data-testid="model-selector-trigger"]'));
     }
 
     const onKeyDown = (ev) => {

@@ -187,3 +187,22 @@ test('mode/model changes update in place without remounting (M4)', async () => {
     un();
   });
 });
+
+test('main composer is detected structurally, not by DOM order (I3)', async () => {
+  const env = setup();
+  await withDoc(env, async () => {
+    const { un, rpcCalls } = await mountDirect(env);
+    // A side composer BEFORE the main one in DOM order.
+    const other = env.doc.createElement('div'); other.setAttribute('data-testid', 'agent-input-box');
+    const ce2 = env.doc.createElement('div'); ce2.setAttribute('contenteditable', 'true'); ce2.textContent = 'side';
+    other.append(ce2);
+    env.doc.body.childNodes.unshift(other); other.parentNode = env.doc.body;
+    const evSide = env.doc.fire('keydown', { key: 'Enter', target: ce2 });
+    assert.equal(evSide.defaultPrevented, undefined);
+    const evMain = env.doc.fire('keydown', { key: 'Enter', target: env.ce });
+    assert.equal(evMain.defaultPrevented, true);
+    await tick();
+    assert.equal(rpcCalls.filter(([m]) => m === 'external.run').length, 1);
+    un();
+  });
+});
