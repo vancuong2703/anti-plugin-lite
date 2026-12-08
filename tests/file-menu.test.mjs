@@ -243,3 +243,62 @@ test('fileMenuFeature opens menu on right-click, runs RPC actions, and cleans up
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
   }
 });
+
+test('file-menu: conversationId passed, revealed toast, PATH_DENIED toast', async () => {
+  const doc = makeDoc();
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  globalThis.document = doc;
+  globalThis.location = { pathname: '/c/conv123' };
+  try {
+    const resp = doc.createElement('div'); resp.setAttribute('data-testid', 'agent-response');
+    const link = doc.createElement('a'); link.setAttribute('href', 'file:///c:/work/app.js');
+    resp.append(link); doc.body.append(resp);
+    const calls = [];
+    let mode = 'revealed';
+    const ctx = {
+      caps: { lexical: null },
+      rpc: async (method, params) => {
+        calls.push([method, params]);
+        if (method === 'file.openWithList') return { apps: [{ id: 'vscode', label: 'VS Code', kind: 'editor' }] };
+        if (mode === 'denied' && (method === 'file.reveal' || method === 'file.attach' || method === 'file.openWith')) throw new Error('PATH_DENIED');
+        if (method === 'file.openWith') return { ok: true, revealed: true };
+        return { ok: true };
+      },
+    };
+    const un = fileMenuFeature.mount(ctx);
+    const toastText = () => doc.querySelector('[data-agy-lite-file-toast]')?.textContent;
+    const wait = () => new Promise((r) => setTimeout(r, 10));
+
+    doc.fire('contextmenu', { target: link, clientX: 1, clientY: 1 });
+    doc.querySelector('[data-agy-lite-file-open-with]').fire('click'); await wait();
+    doc.querySelector('[data-agy-lite-open-with-app="vscode"]').fire('click'); await wait();
+    assert.deepEqual(calls.find((c) => c[0] === 'file.openWith')[1], { uri: 'file:///c:/work/app.js', appId: 'vscode', conversationId: 'conv123' });
+    assert.equal(toastText(), 'Loại file này không mở trực tiếp được; đã mở thư mục chứa file.');
+
+    mode = 'denied';
+    doc.fire('contextmenu', { target: link, clientX: 1, clientY: 1 });
+    doc.querySelector('[data-agy-lite-file-reveal]').fire('click'); await wait();
+    assert.deepEqual(calls.at(-1), ['file.reveal', { uri: 'file:///c:/work/app.js', conversationId: 'conv123' }]);
+    assert.equal(toastText(), 'Không có quyền với file ngoài workspace.');
+
+    doc.fire('contextmenu', { target: link, clientX: 1, clientY: 1 });
+    doc.querySelector('[data-agy-lite-file-attach]').fire('click'); await wait();
+    assert.equal(calls.at(-1)[1].conversationId, 'conv123');
+    assert.equal(toastText(), 'Không có quyền với file ngoài workspace.');
+
+    doc.fire('contextmenu', { target: link, clientX: 1, clientY: 1 });
+    doc.querySelector('[data-agy-lite-file-open-with]').fire('click'); await wait();
+    doc.querySelector('[data-agy-lite-open-with-app="vscode"]').fire('click'); await wait();
+    assert.equal(toastText(), 'Không có quyền với file ngoài workspace.');
+
+    globalThis.location = { pathname: '/' };
+    doc.fire('contextmenu', { target: link, clientX: 1, clientY: 1 });
+    doc.querySelector('[data-agy-lite-file-reveal]').fire('click'); await wait();
+    assert.deepEqual(calls.at(-1), ['file.reveal', { uri: 'file:///c:/work/app.js' }]);
+    un();
+  } finally {
+    globalThis.document = prevDoc;
+    if (prevLoc === undefined) delete globalThis.location; else globalThis.location = prevLoc;
+  }
+});
