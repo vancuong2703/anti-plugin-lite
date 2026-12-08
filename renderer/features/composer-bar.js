@@ -9,7 +9,7 @@ const R = 6;
 const C = 2 * Math.PI * R;
 
 export const CSS = `
-[data-agy-lite-root="composer-bar"]{display:inline-flex;align-items:center;gap:8px;margin-inline:8px;font-size:11px;line-height:1;color:var(--muted-foreground,#8a8a8a);white-space:nowrap}
+[data-agy-lite-root="composer-bar"]{display:inline-flex;flex:none;align-items:center;gap:8px;margin-inline:8px;font-size:11px;line-height:1;color:var(--muted-foreground,#8a8a8a);white-space:nowrap}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:4px}
 [data-agy-lite-root="composer-bar"] svg{width:16px;height:16px;transform:rotate(-90deg)}
 [data-agy-lite-root="composer-bar"] .agy-lite-track{stroke:currentColor;opacity:.25}
@@ -37,6 +37,19 @@ function makeRing() {
     svg.append(c);
   }
   return svg;
+}
+
+// Walk up from the trigger past non-flex ancestors; return the child of the first
+// flex ancestor (so the bar lands in the same row). Never leaves the composer card.
+export function flexAnchor(trigger, getDisplay = (n) => getComputedStyle(n).display) {
+  let anchor = trigger;
+  for (;;) {
+    const p = anchor.parentNode;
+    if (!p || p.classList?.contains('surface-composer-card')) return trigger;
+    const d = getDisplay(p);
+    if (d === 'flex' || d === 'inline-flex') return anchor;
+    anchor = p;
+  }
 }
 
 export const composerBarFeature = {
@@ -97,10 +110,17 @@ export const composerBarFeature = {
       quota = summary ? pickQuotaBuckets(summary, modelLabel) : null;
     }
 
+    const anchors = new WeakMap(); // trigger -> anchor
+
     function attach(trigger) {
-      const parent = trigger.parentNode;
-      if (parent && (root.parentNode !== parent || root.previousSibling !== trigger)) {
-        parent.insertBefore(root, trigger.nextSibling);
+      let anchor = anchors.get(trigger);
+      if (!anchor || !anchor.isConnected || !anchor.parentNode) {
+        anchor = flexAnchor(trigger);
+        anchors.set(trigger, anchor);
+      }
+      const parent = anchor.parentNode;
+      if (parent && (root.parentNode !== parent || root.previousSibling !== anchor)) {
+        parent.insertBefore(root, anchor.nextSibling);
       }
     }
 

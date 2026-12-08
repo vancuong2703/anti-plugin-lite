@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pickQuotaBuckets, barModel, fmtTokens } from '../renderer/features/quota.js';
-import { composerBarFeature } from '../renderer/features/composer-bar.js';
+import { composerBarFeature, flexAnchor } from '../renderer/features/composer-bar.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/quota-summary.json', import.meta.url), 'utf8'));
 
@@ -69,6 +69,7 @@ function fakeNode(tag) {
       this.children.splice(i < 0 ? this.children.length : i, 0, x);
     },
     remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } },
+    classList: { contains: (c) => (n.cls ?? '').split(' ').includes(c) },
     get lastChild() { return this.children[this.children.length - 1]; },
   };
   return n;
@@ -87,7 +88,9 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     querySelector: () => (trigger.parentNode ? trigger : null),
   };
   const saved = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
   globalThis.document = doc;
+  globalThis.getComputedStyle = (n) => ({ display: n.display ?? 'flex' });
   try {
     const subs = new Set();
     const ticker = { subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
@@ -125,5 +128,81 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     assert.equal(root.parentNode, null);
   } finally {
     globalThis.document = saved;
+    globalThis.getComputedStyle = savedGcs;
+  }
+});
+
+function chain(displays, cls) {
+  // displays: from trigger's parent upward; returns {trigger, nodes}
+  const trigger = fakeNode('button');
+  let child = trigger;
+  const nodes = [];
+  displays.forEach((d, i) => {
+    const n = fakeNode('div');
+    n.display = d;
+    if (cls?.[i]) n.cls = cls[i];
+    n.append(child);
+    nodes.push(n);
+    child = n;
+  });
+  return { trigger, nodes };
+}
+const disp = (n) => n.display ?? 'block';
+
+test('flexAnchor: walks past block ancestors, returns child of first flex ancestor', () => {
+  const { trigger, nodes } = chain(['block', 'block', 'flex', 'flex', 'flex']);
+  assert.equal(flexAnchor(trigger, disp), nodes[1]);
+  assert.equal(nodes[1].parentNode, nodes[2]);
+});
+
+test('flexAnchor: direct flex parent returns trigger; inline-flex counts as flex', () => {
+  const a = chain(['flex']);
+  assert.equal(flexAnchor(a.trigger, disp), a.trigger);
+  const b = chain(['block', 'inline-flex']);
+  assert.equal(flexAnchor(b.trigger, disp), b.nodes[0]);
+});
+
+test('flexAnchor: no flex ancestor before .surface-composer-card falls back to trigger', () => {
+  const { trigger } = chain(['block', 'block', 'flex'], [null, null, null]);
+  const c = chain(['block', 'block', 'flex'], [null, 'surface-composer-card', null]);
+  assert.equal(flexAnchor(c.trigger, disp), c.trigger);
+  assert.equal(flexAnchor(trigger, disp), flexAnchor(trigger, disp));
+});
+
+test('composer-bar mount: bar is next sibling of the flex anchor; re-attach does not move it', async () => {
+  const head = fakeNode('head');
+  const { trigger, nodes } = chain(['block', 'block', 'flex']);
+  trigger.textContent = 'Gemini 4 Neon (XHigh)';
+  const flexRow = nodes[2];
+  let inserts = 0;
+  const orig = flexRow.insertBefore;
+  flexRow.insertBefore = function (...a) { inserts++; return orig.apply(this, a); };
+  const doc = {
+    head, documentElement: head,
+    createElement: fakeNode, createElementNS: (_, t) => fakeNode(t), createTextNode: (t) => ({ nodeType: 3, t }),
+    getElementById: () => null,
+    querySelector: () => trigger,
+  };
+  const saved = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  globalThis.document = doc;
+  globalThis.getComputedStyle = (n) => ({ display: n.display ?? 'block' });
+  try {
+    const subs = new Set();
+    const ticker = { subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
+    const session = { subscribe: () => () => {} };
+    const service = { retrieveUserQuotaSummary: async () => fixture };
+    const un = composerBarFeature.mount({ caps: { service }, ticker, session });
+    const root = flexRow.children[1];
+    assert.equal(root.attrs['data-agy-lite-root'], 'composer-bar');
+    assert.equal(root.previousSibling, nodes[1]);
+    assert.equal(inserts, 1);
+    for (let i = 0; i < 3; i++) { for (const f of subs) f(); await new Promise((r) => setImmediate(r)); }
+    assert.equal(inserts, 1);
+    assert.equal(flexRow.children[1], root);
+    un();
+  } finally {
+    globalThis.document = saved;
+    globalThis.getComputedStyle = savedGcs;
   }
 });
