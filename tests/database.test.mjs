@@ -35,7 +35,7 @@ test('readDatabase maps generations, steps and workspace onto the public shape',
   mkdirSync(join(root, 'conversations'));
   const db = new DatabaseSync(join(root, 'conversations', 'shape.db'));
   db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY,data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,metadata BLOB); CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY,data BLOB);');
-  const gen = bytes(1, concat(bytes(4, concat(integer(2, 500), integer(3, 100), integer(5, 1500), integer(9, 7))), bytes(9, bytes(10, context)), bytes(19, 'fixture-model'), bytes(20, concat(bytes(1, 'request_id'), bytes(2, 'req-1'))))) ;
+  const gen = bytes(1, concat(bytes(4, concat(integer(2, 500), integer(3, 100), integer(5, 1500), integer(9, 7))), bytes(9, bytes(10, context)), bytes(11, duration(2)), bytes(12, duration(5)), bytes(19, 'fixture-model'), bytes(20, concat(bytes(1, 'request_id'), bytes(2, 'req-1'))))) ;
   db.prepare('INSERT INTO gen_metadata VALUES (?,?)').run(0, concat(gen, integer(2, 1)));
   db.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(1, 15, 3, concat(bytes(1, timestamp(1735689601)), bytes(8, timestamp(1735689608))));
   db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?,?)').run('main', bytes(1, bytes(1, 'file:///c%3A/work/proj')));
@@ -51,6 +51,8 @@ test('readDatabase maps generations, steps and workspace onto the public shape',
   assert.equal(g0.startedAtMs, 1735689601000);
   assert.equal(g0.finishedAtMs, 1735689608000);
   assert.equal(g0.requestId, 'req-1');
+  assert.equal(g0.ttftMs, 2000);
+  assert.equal(g0.streamingMs, 5000);
 });
 
 test("returns null for missing db and for invalid id '../x'", t => {
