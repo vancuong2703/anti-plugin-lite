@@ -71,6 +71,7 @@ const PAGES = {
 };
 
 const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['all', 'Tất cả']];
+const COLOR_PRESETS = [['#22c55e', 'Xanh lá'], ['#3b82f6', 'Xanh dương'], ['#a855f7', 'Tím'], ['#eab308', 'Vàng'], ['#ef4444', 'Đỏ'], ['#71717a', 'Xám']];
 
 const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
@@ -170,6 +171,32 @@ export function createPanelFeature() {
           ctl ? el('div', { class: 'shrink-0' }, typeof ctl === 'function' ? ctl(labelId, desc ? descId : undefined) : ctl) : null);
       }
 
+      function colorCtl(s, off, labelId, descId) {
+        const raw = settings[s.key];
+        const cur = typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw.toLowerCase() : '#22c55e';
+        return el('div', { class: 'flex items-center gap-1.5' },
+          ...COLOR_PRESETS.map(([hex, name]) => el('button', {
+            type: 'button',
+            'data-agy-lite-color-preset': hex,
+            title: name,
+            'aria-label': name,
+            disabled: off,
+            class: `h-4 w-4 rounded-full border transition-transform ${cur === hex ? 'border-foreground scale-110' : 'border-border'} ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`,
+            style: `background:${hex}`,
+            onclick: () => { if (!off) change({ [s.key]: hex }); },
+          })),
+          el('input', {
+            type: 'color',
+            value: cur,
+            'data-agy-lite-setting': s.key,
+            'aria-labelledby': labelId,
+            'aria-describedby': descId,
+            disabled: off,
+            class: `h-7 w-9 rounded-md border border-border bg-secondary p-0.5 ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`,
+            onchange: (ev) => { if (!off) change({ [s.key]: String(ev.target.value || '').toLowerCase() }); },
+          }));
+      }
+
       function settingRow(s) {
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
@@ -182,7 +209,9 @@ export function createPanelFeature() {
                 s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t))),
               svgEl('svg', { xmlns: 'http://www.w3.org/2000/svg', width: '16', height: '16', viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true', class: 'absolute right-2 w-3 h-3 shrink-0 opacity-70 pointer-events-none text-secondary-foreground' },
                 svgEl('path', { d: 'M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z' })))
-          : switchCtl(s, off, labelId, descId));
+          : s.kind === 'color'
+            ? colorCtl(s, off, labelId, descId)
+            : switchCtl(s, off, labelId, descId));
         return rowEl(s.label + (missing ? ' (chưa có)' : ''), s.description, ctl, { off, id: s.key });
       }
 

@@ -1,22 +1,36 @@
-import { injectStyle } from '../core/dom.js';
-import { pickQuotaBuckets, barModel } from './quota.js';
+import { el, injectStyle } from '../core/dom.js';
+import { pickQuotaBuckets, barModel, quotaGroupsModel, fmtPollInterval } from './quota.js';
 
 const TRIGGER = '.surface-composer-card [data-testid="model-selector-trigger"]';
+const QUOTA_ITEM_SEL = '[data-agy-lite-item="quota5h"],[data-agy-lite-item="quotaWeek"]';
+const POPOVER_CLASS = 'agy-overlay surface-glass bg-card text-foreground rounded-[10px] border border-border shadow-md outline-none no-focus-ring min-w-[240px] max-w-[300px] scrollbar-none flex flex-col animate-slideIn p-2 gap-1.5';
 const SVGNS = 'http://www.w3.org/2000/svg';
-const POLL_TICKS = 30; // 60 s at 2 s/tick
+const DEFAULT_POLL_SECONDS = 30;
 const RETRY_TICKS = 5; // 10 s
+const DEFAULT_COLOR = '#22c55e';
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const R = 6;
 const C = 2 * Math.PI * R;
 
-export const CSS = `
+const safeColor = (v) => (typeof v === 'string' && HEX_RE.test(v) ? v : DEFAULT_COLOR);
+
+export function buildCss({ quota5hColor, quotaWeekColor, contextColor } = {}) {
+  const c5h = safeColor(quota5hColor);
+  const cWk = safeColor(quotaWeekColor);
+  const cCtx = safeColor(contextColor);
+  return `
 [data-agy-lite-root="composer-bar"]{display:inline-flex;flex:none;align-items:center;gap:8px;margin-inline:8px;font-size:11px;line-height:1;color:var(--muted-foreground,#8a8a8a);white-space:nowrap}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:4px}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]{cursor:pointer}
 [data-agy-lite-root="composer-bar"] svg{width:16px;height:16px;transform:rotate(-90deg)}
 [data-agy-lite-root="composer-bar"] .agy-lite-track{stroke:currentColor;opacity:.25}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"] .agy-lite-arc{stroke:#3b82f6}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"] .agy-lite-arc{stroke:#a855f7}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"] .agy-lite-arc{stroke:var(--primary,#8a8a8a)}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"] .agy-lite-arc{stroke:${c5h}}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"] .agy-lite-arc{stroke:${cWk}}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"] .agy-lite-arc{stroke:${cCtx}}
 `;
+}
+
+export const CSS = buildCss();
 
 function makeRing() {
   const svg = document.createElementNS(SVGNS, 'svg');
@@ -55,12 +69,17 @@ export function flexAnchor(trigger, getDisplay = (n) => getComputedStyle(n).disp
 export const composerBarFeature = {
   id: 'composer-bar',
   settingKey: 'composerBar',
+  extraSettingKeys: ['quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'],
   requires: ['service'],
   mount(ctx) {
     const service = ctx.caps.service;
+    const pollSec = Number(ctx.settings?.quotaPollSeconds) || DEFAULT_POLL_SECONDS;
+    const pollTicks = Math.max(1, Math.round(pollSec / 2));
+    const c5h = safeColor(ctx.settings?.quota5hColor);
+    const cWk = safeColor(ctx.settings?.quotaWeekColor);
     const root = document.createElement('span');
     root.setAttribute('data-agy-lite-root', 'composer-bar');
-    const removeStyle = injectStyle('composer-bar', CSS);
+    const removeStyle = injectStyle('composer-bar', buildCss(ctx.settings));
 
     let disposed = false;
     let summary = null;
@@ -68,8 +87,11 @@ export const composerBarFeature = {
     let quota = null;
     let state = null;
     let inflight = false;
+    let hasPolledOnce = false;
     let wait = 0; // ticks until the next poll; 0 = poll now
     let kinds = '';
+    let pop = null;
+    let popAnchor = null;
     const nodes = new Map(); // kind -> {wrap, arc, text, percent, tip, label}
 
     function rebuild(items) {
@@ -106,6 +128,94 @@ export const composerBarFeature = {
       }
     }
 
+    function positionPopover() {
+      const r = popAnchor?.getBoundingClientRect?.();
+      if (!pop || !r || !pop.style) return;
+      pop.style.position = 'fixed';
+      pop.style.zIndex = '2147483000';
+      pop.style.left = `${Math.max(8, Math.round(r.left))}px`;
+      pop.style.bottom = `${Math.round((globalThis.innerHeight ?? 0) - r.top + 6)}px`;
+    }
+
+    function resetLabel(b) {
+      if (b.countdown && b.resetClock) return `còn ${b.countdown} · ${b.resetClock}`;
+      if (b.countdown) return `còn ${b.countdown}`;
+      if (b.resetClock) return `reset lúc ${b.resetClock}`;
+      return b.percent >= 100 ? 'Đầy' : '';
+    }
+
+    function renderPopover() {
+      if (!pop) return;
+      pop.textContent = '';
+      const refreshBtn = el('button', {
+        type: 'button',
+        'data-agy-lite-quota-refresh': '',
+        disabled: inflight,
+        class: 'text-xs text-muted-foreground hover:text-foreground cursor-pointer disabled:opacity-50',
+        onclick: () => { if (!inflight) poll(true); },
+      }, inflight ? 'Đang cập nhật…' : 'Làm mới');
+      pop.append(el('div', { class: 'flex items-center justify-between gap-2 px-1' },
+        el('span', { class: 'text-sm font-medium' }, 'Hạn mức sử dụng'),
+        refreshBtn));
+
+      const groups = quotaGroupsModel(summary, modelLabel);
+      if (!groups.length) {
+        pop.append(el('div', { class: 'px-1 py-1 text-sm text-muted-foreground' }, inflight ? 'Đang tải…' : 'Chưa có dữ liệu hạn mức.'));
+      } else {
+        for (const g of groups) {
+          const box = el('div', { class: 'border-t border-border pt-1.5 px-1 flex flex-col gap-1.5' },
+            el('div', { class: 'flex items-center gap-1.5 min-w-0' },
+              el('span', { class: `h-1.5 w-1.5 rounded-full shrink-0 ${g.active ? 'bg-primary' : 'bg-muted-foreground/40'}` }),
+              el('span', { class: 'text-sm font-medium truncate' }, g.name)));
+          for (const b of g.buckets) {
+            const fillColor = b.window === 'weekly' ? cWk : c5h;
+            const info = resetLabel(b);
+            box.append(el('div', { class: 'flex flex-col gap-1 tabular-nums' },
+              el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
+                el('span', { class: 'text-muted-foreground shrink-0' }, b.label),
+                el('span', { class: 'flex items-center gap-1.5 min-w-0' },
+                  info ? el('span', { class: 'text-muted-foreground truncate' }, info) : null,
+                  el('span', { class: 'font-medium text-foreground shrink-0' }, `${b.percent}%`))),
+              el('div', { class: 'h-1.5 w-full overflow-hidden rounded-full bg-muted' },
+                el('div', { class: 'h-full rounded-full', style: `width:${b.percent}%;background:${fillColor}` }))));
+          }
+          pop.append(box);
+        }
+      }
+      pop.append(el('div', { class: 'border-t border-border pt-1 px-1 text-xs text-muted-foreground' }, `Tự động cập nhật mỗi ${fmtPollInterval(pollSec)}`));
+      positionPopover();
+    }
+
+    function closePopover() {
+      pop?.remove?.();
+      pop = null;
+      popAnchor = null;
+    }
+
+    function openPopover(target) {
+      closePopover();
+      if (!document.body) return;
+      pop = el('div', { class: POPOVER_CLASS, 'data-agy-lite-popover': 'quota' });
+      popAnchor = target;
+      document.body.append(pop);
+      renderPopover();
+    }
+
+    function onDocClick(ev) {
+      const t = ev.target;
+      const item = t?.closest?.(QUOTA_ITEM_SEL) ?? null;
+      if (item) {
+        if (pop && popAnchor === item) closePopover();
+        else openPopover(item);
+      } else if (pop && !(pop.contains?.(t))) {
+        closePopover();
+      }
+    }
+
+    function onDocKey(ev) {
+      if (ev.key === 'Escape' && pop) closePopover();
+    }
+
     function recomputeQuota() {
       quota = summary ? pickQuotaBuckets(summary, modelLabel) : null;
     }
@@ -124,19 +234,24 @@ export const composerBarFeature = {
       }
     }
 
-    function poll() {
+    function poll(forceRefresh = false) {
       inflight = true;
+      hasPolledOnce = true;
+      renderPopover();
       let p;
-      try { p = Promise.resolve(service.retrieveUserQuotaSummary({ forceRefresh: false })); } catch (e) { p = Promise.reject(e); }
+      try { p = Promise.resolve(service.retrieveUserQuotaSummary({ forceRefresh: Boolean(forceRefresh) })); } catch (e) { p = Promise.reject(e); }
       p.then((s) => {
         if (disposed) return;
         summary = s;
-        wait = POLL_TICKS;
+        wait = pollTicks;
         recomputeQuota();
         render();
       }, () => {
         if (!disposed) wait = RETRY_TICKS;
-      }).finally(() => { inflight = false; });
+      }).finally(() => {
+        inflight = false;
+        if (!disposed) renderPopover();
+      });
     }
 
     function onTick() {
@@ -146,17 +261,21 @@ export const composerBarFeature = {
         const label = (trigger.textContent ?? '').trim();
         if (label !== modelLabel) {
           modelLabel = label;
-          if (summary) { recomputeQuota(); render(); }
+          if (summary) { recomputeQuota(); render(); renderPopover(); }
         }
         attach(trigger);
       } else if (root.isConnected) {
         root.remove();
+        closePopover();
       }
       if (!inflight) {
         if (wait > 0) wait--;
-        if (wait <= 0 && trigger) poll();
+        if (wait <= 0 && trigger) poll(hasPolledOnce);
       }
     }
+
+    document.addEventListener?.('click', onDocClick, true);
+    document.addEventListener?.('keydown', onDocKey, true);
 
     const unsubSession = ctx.session.subscribe((s) => {
       state = s ?? null;
@@ -167,6 +286,9 @@ export const composerBarFeature = {
 
     return () => {
       disposed = true;
+      document.removeEventListener?.('click', onDocClick, true);
+      document.removeEventListener?.('keydown', onDocKey, true);
+      closePopover();
       unsubTick?.();
       unsubSession?.();
       root.remove();

@@ -18,18 +18,22 @@ function toBucket(b) {
   return { remaining: Math.min(1, Math.max(0, v)), resetAtIso };
 }
 
-// summary: the retrieveUserQuotaSummary() result ({response: {groups: [...]}}).
-export function pickQuotaBuckets(summary, modelLabel) {
-  const groups = summary?.response?.groups;
-  const out = { fiveHour: null, weekly: null };
-  if (!Array.isArray(groups) || !groups.length) return out;
+function findActiveGroup(groups, modelLabel) {
   const label = String(modelLabel ?? '').trim();
   let group = null;
   if (label) {
     const has = (name) => name && groups.find((g) => String(g?.description ?? '').includes(name));
     group = has(label) || has(baseName(label)) || null;
   }
-  group ??= groups[0];
+  return group ?? groups[0] ?? null;
+}
+
+// summary: the retrieveUserQuotaSummary() result ({response: {groups: [...]}}).
+export function pickQuotaBuckets(summary, modelLabel) {
+  const groups = summary?.response?.groups;
+  const out = { fiveHour: null, weekly: null };
+  if (!Array.isArray(groups) || !groups.length) return out;
+  const group = findActiveGroup(groups, modelLabel);
   for (const b of group?.buckets ?? []) {
     if (b?.window === '5h' && !out.fiveHour) out.fiveHour = toBucket(b);
     else if (b?.window === 'weekly' && !out.weekly) out.weekly = toBucket(b);
@@ -51,6 +55,54 @@ export function fmtReset(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+}
+
+export function fmtCountdown(iso, nowMs = Date.now()) {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const diffMs = ms - nowMs;
+  if (diffMs <= 0) return '';
+  const totalMin = Math.max(1, Math.ceil(diffMs / 60000));
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return hours > 0 ? `${days} ngày ${hours} giờ` : `${days} ngày`;
+  if (hours > 0) return mins > 0 ? `${hours} giờ ${mins} phút` : `${hours} giờ`;
+  return `${mins} phút`;
+}
+
+export function fmtPollInterval(seconds) {
+  const s = Math.max(1, Math.round(Number(seconds) || 30));
+  return s >= 60 && s % 60 === 0 ? `${s / 60} phút` : `${s} giây`;
+}
+
+export function quotaGroupsModel(summary, modelLabel, nowMs = Date.now()) {
+  const groups = summary?.response?.groups;
+  if (!Array.isArray(groups) || !groups.length) return [];
+  const activeGroup = findActiveGroup(groups, modelLabel);
+  const out = [];
+  for (const g of groups) {
+    const raw = [];
+    for (const b of g?.buckets ?? []) {
+      if (!b || b.disabled === true) continue;
+      const bk = toBucket(b);
+      if (!bk) continue;
+      const win = b.window === 'weekly' || (b.window !== '5h' && /weekly/i.test(b.bucketId ?? '')) ? 'weekly' : '5h';
+      raw.push({
+        window: win,
+        label: win === 'weekly' ? 'Tuần' : '5 giờ',
+        percent: Math.round(bk.remaining * 100),
+        resetAtIso: bk.resetAtIso,
+        countdown: bk.resetAtIso ? fmtCountdown(bk.resetAtIso, nowMs) : '',
+        resetClock: bk.resetAtIso ? fmtReset(bk.resetAtIso) : '',
+      });
+    }
+    const buckets = [...raw.filter((x) => x.window === '5h'), ...raw.filter((x) => x.window === 'weekly')];
+    if (!buckets.length) continue;
+    out.push({ name: g?.displayName || 'Hạn mức', active: g === activeGroup, buckets });
+  }
+  return out;
 }
 
 function quotaItem(kind, bucket) {

@@ -236,14 +236,14 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page shows exactly the 6 Giao diện rows; import shows placeholder', () => {
+test('ui page shows exactly the 10 Giao diện rows; import shows placeholder', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    assert.deepEqual(rowKeys(panel), ['composerBar', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
+    assert.deepEqual(rowKeys(panel), ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
     assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
@@ -321,7 +321,7 @@ test('search ignores diacritics, shows empty state, clears back; input node is k
     type('');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
     assert.equal(title(panel), 'Giao diện');
-    assert.equal(rowKeys(panel).length, 6);
+    assert.equal(rowKeys(panel).length, 10);
   } finally { m.un(); m.restore(); }
 });
 
@@ -422,4 +422,49 @@ test('stats: click conversation closes panel and navigates; error shown; off sta
     assert.match(off.panel.textContent, /Thống kê token đang tắt\./);
     assert.deepEqual(off.calls, []);
   } finally { off.m.un(); off.m.restore(); }
+});
+
+test('ui: quotaPollSeconds select and ring color controls call settings.set and disable when composerBar is off', async () => {
+  const env = setup();
+  const reg = { registeredKeys: () => ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'], unavailable: () => [] };
+  let cur = { enabled: true, composerBar: true, quotaPollSeconds: 30, quota5hColor: '#22c55e', quotaWeekColor: '#22c55e', contextColor: '#22c55e' };
+  const rpc = { call: async (m, a) => { env.last = [m, a]; cur = { ...cur, ...a.patch }; return cur; } };
+  const m = mountPanel(env, { registry: reg, rpc, settings: cur });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    const pollSel = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
+    assert.equal('disabled' in pollSel.attrs, false);
+    pollSel.listeners.change[0]({ target: { value: '60' } });
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { quotaPollSeconds: 60 } }]);
+
+    const colorInput = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    assert.equal(colorInput.attrs.type, 'color');
+    const presetBlue = find(colorInput.parentNode, '[data-agy-lite-color-preset="#3b82f6"]');
+    presetBlue.click();
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { quota5hColor: '#3b82f6' } }]);
+
+    const colorInput2 = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    colorInput2.listeners.change[0]({ target: { value: '#10b981' } });
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { quota5hColor: '#10b981' } }]);
+  } finally { m.un(); m.restore(); }
+
+  const envOff = setup();
+  const mOff = mountPanel(envOff, {
+    registry: reg,
+    settings: { enabled: true, composerBar: false, quotaPollSeconds: 30, quota5hColor: '#22c55e' },
+  });
+  try {
+    envOff.settingsBtn.previousSibling.click();
+    const panel = find(envOff.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    assert.ok('disabled' in find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').attrs);
+    const cIn = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    assert.ok('disabled' in cIn.attrs);
+    assert.ok('disabled' in find(cIn.parentNode, '[data-agy-lite-color-preset="#3b82f6"]').attrs);
+  } finally { mOff.un(); mOff.restore(); }
 });

@@ -3,6 +3,10 @@ const T = 'toggle';
 
 export const SETTINGS_UI = [
   { group: 'Giao diện', key: 'composerBar', label: 'Thanh chỉ báo khung nhập', description: 'Quota 5h, quota tuần, context và tốc độ token cạnh nút chọn model.', kind: T },
+  { group: 'Giao diện', key: 'quotaPollSeconds', label: 'Chu kỳ cập nhật quota', description: 'Tần suất tự động làm mới quota khi cửa sổ đang mở.', kind: 'select', options: [[10, '10 giây'], [20, '20 giây'], [30, '30 giây'], [60, '60 giây'], [120, '2 phút'], [300, '5 phút']], dependsOn: 'composerBar' },
+  { group: 'Giao diện', key: 'quota5hColor', label: 'Màu vòng quota 5 giờ', description: 'Màu viền vòng tròn quota 5 giờ trên thanh chỉ báo.', kind: 'color', dependsOn: 'composerBar' },
+  { group: 'Giao diện', key: 'quotaWeekColor', label: 'Màu vòng quota tuần', description: 'Màu viền vòng tròn quota tuần trên thanh chỉ báo.', kind: 'color', dependsOn: 'composerBar' },
+  { group: 'Giao diện', key: 'contextColor', label: 'Màu vòng context', description: 'Màu viền vòng tròn cửa sổ ngữ cảnh trên thanh chỉ báo.', kind: 'color', dependsOn: 'composerBar' },
   { group: 'Giao diện', key: 'outline', label: 'Luôn hiện mục lục hội thoại', description: 'Giữ thanh điều hướng các lượt luôn hiển thị.', kind: T },
   { group: 'Giao diện', key: 'vietnamese', label: 'Giao diện tiếng Việt', description: 'Dịch menu, nút và hộp thoại. Không dịch nội dung chat.', kind: T },
   { group: 'Giao diện', key: 'turnTiming', label: 'Thời lượng mỗi lượt', description: 'Hiện thời gian hoàn thành ở đầu mỗi lượt trả lời.', kind: T },

@@ -221,6 +221,21 @@ test('registry: registeredKeys includes extraSettingKeys; extra key change re-mo
   assert.deepEqual(reg.mounted(), ['t']);
 });
 
+test('registry: numeric and string extraSettingKeys re-mount live on value change', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  let mounts = 0; let seen = null;
+  reg.register(mk('c', { extraSettingKeys: ['sec', 'color'], mount: (ctx) => { mounts++; seen = [ctx.settings.sec, ctx.settings.color]; return () => {}; } }));
+  reg.apply({ ...on, sec: 30, color: '#22c55e' }, {});
+  reg.apply({ ...on, sec: 30, color: '#22c55e' }, {});
+  assert.equal(mounts, 1);
+  reg.apply({ ...on, sec: 60, color: '#22c55e' }, {});
+  assert.equal(mounts, 2);
+  assert.deepEqual(seen, [60, '#22c55e']);
+  reg.apply({ ...on, sec: 60, color: '#3b82f6' }, {});
+  assert.equal(mounts, 3);
+  assert.deepEqual(seen, [60, '#3b82f6']);
+});
+
 test('watchCapabilities: trigger appearing after the initial attempts still resolves service and re-reports', async () => {
   const { watchCapabilities } = await import('../renderer/core/bindings.js');
   let present = false;

@@ -17,11 +17,18 @@ test('SETTINGS_UI: every DEFAULTS key except enabled has exactly one entry', () 
   assert.deepEqual(keys, Object.keys(DEFAULTS).filter((k) => k !== 'enabled').sort());
 });
 
-test('SETTINGS_UI: dependsOn and contextLimit options', () => {
+test('SETTINGS_UI: dependsOn, contextLimit, quotaPollSeconds, and ring color options', () => {
   const by = (k) => SETTINGS_UI.find((e) => e.key === k);
   assert.equal(by('toolToggle').dependsOn, 'turnTiming');
   assert.deepEqual(by('contextLimit').options, [[0, 'Tắt'], [256000, '256K'], [500000, '500K'], [1000000, '1M']]);
   assert.equal(by('contextLimit').kind, 'select');
+  assert.equal(by('quotaPollSeconds').kind, 'select');
+  assert.equal(by('quotaPollSeconds').dependsOn, 'composerBar');
+  assert.deepEqual(by('quotaPollSeconds').options, [[10, '10 giây'], [20, '20 giây'], [30, '30 giây'], [60, '60 giây'], [120, '2 phút'], [300, '5 phút']]);
+  for (const key of ['quota5hColor', 'quotaWeekColor', 'contextColor']) {
+    assert.equal(by(key).kind, 'color');
+    assert.equal(by(key).dependsOn, 'composerBar');
+  }
 });
 
 test('Phase 2 settings descriptions, feature registry, and EXPECTED_MOUNTED match', () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { contextPopoverFeature, subagentSubtitle } from '../renderer/features/context-popover.js';
+import { contextPopoverFeature, subagentSubtitle, fmtCtxTokens, readNativeContextUsage } from '../renderer/features/context-popover.js';
 
 class N {
   constructor(tag) { this.tag = tag; this.children = []; this.parent = null; this.attrs = new Map(); this.style = {}; this.className = ''; this._text = ''; this.l = new Map(); }
@@ -16,12 +16,13 @@ class N {
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
 }
 
-function setup({ settings = { subagentInfo: true }, rpc, summaries = {} } = {}) {
+function setup({ settings = { tokenStats: true, subagentInfo: true }, rpc, summaries = {}, nativeIndicator = null } = {}) {
   const body = new N('body');
   const listeners = new Map();
   globalThis.document = {
     body,
     createElement: (t) => new N(t),
+    querySelector: (sel) => (sel === '[data-testid="context-usage-indicator"]' ? nativeIndicator : null),
     addEventListener: (n, f) => listeners.set(n, f),
     removeEventListener: (n, f) => { if (listeners.get(n) === f) listeners.delete(n); },
   };
@@ -50,9 +51,9 @@ const subs = { abc: {}, s1: { summary: 'Tìm file', parentConversationId: 'abc' 
 
 test('contract fields', () => {
   assert.equal(contextPopoverFeature.id, 'context-popover');
-  assert.equal(contextPopoverFeature.settingKey, 'tokenStats');
-  assert.deepEqual(contextPopoverFeature.extraSettingKeys, ['subagentInfo']);
-  assert.deepEqual(contextPopoverFeature.requires, ['store']);
+  assert.equal(contextPopoverFeature.settingKey, 'composerBar');
+  assert.deepEqual(contextPopoverFeature.extraSettingKeys, ['tokenStats', 'subagentInfo']);
+  assert.deepEqual(contextPopoverFeature.requires, []);
 });
 
 test('opens with totals and subagents; toggles, outside click, Esc close', async () => {
@@ -92,7 +93,7 @@ test('no subagents message; subagentInfo off hides section', async () => {
   t.fire('click', { target: t.item });
   await t.flush();
   assert.match(t.pop().textContent, /Không có subagent\./);
-  t = setup({ settings: {}, rpc: okRpc, summaries: subs });
+  t = setup({ settings: { tokenStats: true, subagentInfo: false }, rpc: okRpc, summaries: subs });
   t.fire('click', { target: t.item });
   await t.flush();
   assert.doesNotMatch(t.pop().textContent, /Subagent/);
@@ -128,4 +129,82 @@ test('empty shortModel falls back to ?', async () => {
   t.fire('click', { target: t.item });
   await t.flush();
   assert.match(t.pop().textContent, /\? · Sub ẩn model/);
+});
+
+function makeNativeIndicator(usage) {
+  return {
+    __reactFiber$x: {
+      return: {
+        memoizedState: {
+          memoizedState: { getState: () => ({ contextWindowUsage: usage }) },
+          next: null,
+        },
+      },
+    },
+  };
+}
+
+test('native context window breakdown renders above totals and subagents; fallback and tokenStats off work', async () => {
+  assert.equal(fmtCtxTokens(999), '999');
+  assert.equal(fmtCtxTokens(264655), '264.7K');
+  assert.equal(fmtCtxTokens(512000), '512K');
+  assert.equal(fmtCtxTokens(1000000), '1M');
+
+  const indicator = makeNativeIndicator({
+    estimatedTokensUsed: 264655,
+    maxContextTokens: 512000,
+    estimatedAfterCompaction: false,
+    tokenGroups: [
+      { name: 'System Prompt', type: 1, numTokens: 31951 },
+      { name: 'Chat Messages', type: 7, numTokens: 232704 },
+    ],
+  });
+  const parsed = readNativeContextUsage({ querySelector: () => indicator });
+  assert.equal(parsed.percent, 52);
+  assert.equal(parsed.instructionTokens, 31951);
+  assert.equal(parsed.conversationTokens, 232704);
+  assert.equal(parsed.freeTokens, 247345);
+
+  const t = setup({ rpc: okRpc, summaries: subs, nativeIndicator: indicator });
+  t.fire('click', { target: t.item });
+  await t.flush();
+  const txt = t.pop().textContent;
+  assert.match(txt, /Cửa sổ ngữ cảnh/);
+  assert.match(txt, /52% đã dùng/);
+  assert.match(txt, /264\.7K \/ 512K token/);
+  assert.match(txt, /Hướng dẫn và công cụ32K/);
+  assert.match(txt, /Hội thoại232\.7K/);
+  assert.match(txt, /Còn trống247\.3K/);
+  assert.match(txt, /Token của hội thoại này/);
+  assert.match(txt, /Subagent/);
+  assert.ok(txt.indexOf('Cửa sổ ngữ cảnh') < txt.indexOf('Token của hội thoại này'));
+  t.un();
+
+  // Fallback to session.state.context when native indicator is absent
+  const tFb = setup({
+    rpc: async () => ({ context: { usedTokens: 100000, maxTokens: 500000, usedPercent: 20 }, totals: { input: 100, output: 50, cacheRead: 0, total: 150 } }),
+    settings: { tokenStats: true, subagentInfo: false },
+  });
+  tFb.fire('click', { target: tFb.item });
+  await tFb.flush();
+  const fbTxt = tFb.pop().textContent;
+  assert.match(fbTxt, /Cửa sổ ngữ cảnh/);
+  assert.match(fbTxt, /20% đã dùng/);
+  assert.match(fbTxt, /100K \/ 500K token/);
+  assert.match(fbTxt, /Đã dùng100K/);
+  assert.match(fbTxt, /Còn trống400K/);
+  tFb.un();
+
+  // tokenStats off & subagentInfo off: still shows native context window without RPC
+  const tOff = setup({
+    rpc: async () => { throw new Error('should not call rpc'); },
+    settings: { tokenStats: false, subagentInfo: false },
+    nativeIndicator: indicator,
+  });
+  tOff.fire('click', { target: tOff.item });
+  await tOff.flush();
+  assert.equal(tOff.calls.length, 0);
+  assert.match(tOff.pop().textContent, /Cửa sổ ngữ cảnh/);
+  assert.doesNotMatch(tOff.pop().textContent, /Token của hội thoại này/);
+  tOff.un();
 });
