@@ -119,8 +119,24 @@ test('resolveCapabilities walks fiber providers', () => {
   const r = resolveCapabilities(doc);
   assert.equal(r.caps.service, service);
   assert.equal(r.caps.store, store);
-  assert.deepEqual(r.missing, []);
-  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store']);
+  assert.deepEqual(r.missing, ['router']);
+  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store', 'router']);
+});
+
+test('resolveCapabilities: router needs navigate and buildRouteTree; settings-button fallback', () => {
+  const prov = (value, ret) => ({ tag: 10, memoizedProps: { value }, return: ret });
+  const router = { navigate() {}, buildRouteTree() {} };
+  const fiberOf = (chain) => ({ __reactFiber$x: { tag: 5, return: chain } });
+  const trigger = fiberOf(prov({ navigate() {} }, null));
+  const settings = fiberOf(prov({ navigate() {} }, prov(router, null)));
+  const q = (sel) => (sel.includes('model-selector-trigger') ? trigger : sel.includes('settings-button') ? settings : null);
+  assert.equal(resolveCapabilities({ querySelector: q }).caps.router, router);
+  // trigger absent (landing page): found from settings-button only; others stay missing
+  const r = resolveCapabilities({ querySelector: (s) => (s.includes('settings-button') ? settings : null) });
+  assert.equal(r.caps.router, router);
+  assert.deepEqual(r.missing, ['service', 'store']);
+  // only-navigate is skipped
+  assert.equal(resolveCapabilities({ querySelector: () => trigger }).caps.router, null);
 });
 
 test('watchCapabilities: applies on first attempt even when store is permanently missing', async () => {
@@ -158,8 +174,8 @@ test('watchCapabilities: applies once with empty caps when the trigger never app
   const calls = [];
   await watchCapabilities({ doc: { querySelector: () => null }, attempts: 3, sleep: async () => {}, onCaps: (r) => calls.push(r) });
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].caps, { service: null, store: null });
-  assert.deepEqual(calls[0].missing, ['service', 'store']);
+  assert.deepEqual(calls[0].caps, { service: null, store: null, router: null });
+  assert.deepEqual(calls[0].missing, ['service', 'store', 'router']);
   // alwaysOn feature (no requires) mounts from that apply
   const reg = createFeatureRegistry({ caps: calls[0].caps });
   const m = [];

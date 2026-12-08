@@ -1,7 +1,9 @@
 // Capability detection of Antigravity internals (see docs/notes/probe-2.38.0.md).
 const TRIGGER = '[data-testid="model-selector-trigger"]';
 
-function providerValues(el) {
+const SETTINGS = '[data-testid="settings-button"]';
+
+export function providerValues(el) {
   const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
   const values = [];
   for (let f = key ? el[key] : null; f; f = f.return) {
@@ -17,19 +19,21 @@ const isStore = (s) => isObj(s) && ['getState', 'dispatch', 'subscribe'].every((
 const FINDERS = {
   service: (values) => values.find((v) => isObj(v) && typeof v.retrieveUserQuotaSummary === 'function') ?? null,
   store: (values) => values.find((v) => isObj(v) && isStore(v.store))?.store ?? null,
+  router: (values) => values.find((v) => isObj(v) && typeof v.navigate === 'function' && typeof v.buildRouteTree === 'function') ?? null,
 };
+
+// The model trigger is absent on the landing page; the settings button is always there.
+const safeValues = (el) => { try { return el ? providerValues(el) : []; } catch { return []; } };
 
 export function resolveCapabilities(doc = globalThis.document) {
   const names = Object.keys(FINDERS);
   const caps = {};
-  const trigger = doc?.querySelector?.(TRIGGER);
-  let values = [];
-  if (trigger) {
-    try { values = providerValues(trigger); } catch { values = []; }
-  }
+  const values = safeValues(doc?.querySelector?.(TRIGGER));
+  let routerValues = values;
+  if (!FINDERS.router(values)) routerValues = values.concat(safeValues(doc?.querySelector?.(SETTINGS)));
   for (const n of names) {
     let v = null;
-    try { v = FINDERS[n](values); } catch { v = null; }
+    try { v = FINDERS[n](n === 'router' ? routerValues : values); } catch { v = null; }
     caps[n] = v;
   }
   return { caps, missing: names.filter((n) => !caps[n]) };
@@ -56,7 +60,7 @@ export async function watchCapabilities({
   let reported = null;
   // Returns true when every capability is resolved.
   function step() {
-    if (!doc?.querySelector?.(TRIGGER)) return false;
+    if (!doc?.querySelector?.(TRIGGER) && !doc?.querySelector?.(SETTINGS)) return false;
     const r = resolve(doc);
     if (!reported || r.missing.length < reported.length) {
       reported = r.missing;
@@ -72,7 +76,7 @@ export async function watchCapabilities({
   // The trigger never appeared (e.g. a settings screen at boot): still apply once so that
   // features that need no capability (alwaysOn panel) mount.
   if (!reported) {
-    onCaps({ caps: { service: null, store: null }, missing: Object.keys(FINDERS) });
+    onCaps({ caps: { service: null, store: null, router: null }, missing: Object.keys(FINDERS) });
   }
   (async () => {
     while (!isDisposed()) {
