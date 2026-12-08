@@ -152,6 +152,15 @@ export function subagentSubtitle(st) {
   return s;
 }
 
+// Readable subagent name: annotations.title -> summary -> "Subagent N"; never a full id.
+export function subagentDisplayName(state, id, index = 0) {
+  const e = state?.trajectorySummaries?.summaries?.[id];
+  const t = String(e?.annotations?.title || '').trim() || String(e?.summary || '').trim();
+  if (t) return t;
+  if (e || id == null) return `Subagent ${index + 1}`;
+  return String(id).slice(0, 8);
+}
+
 export const contextPopoverFeature = {
   id: 'context-popover',
   settingKey: 'composerBar',
@@ -213,8 +222,8 @@ export const contextPopoverFeature = {
         let subs = null;
         let stats = {};
         let subsErr = null;
+        let state2 = null;
         if (withSubagents) {
-          let state2 = null;
           try { state2 = ctx.caps?.store?.getState?.(); } catch { /* ignore */ }
           subs = listSubagents(state2, id).slice(0, MAX_IDS);
           if (subs.length) {
@@ -248,11 +257,11 @@ export const contextPopoverFeature = {
           extra.push(heading('Subagent'));
           if (!subs.length) extra.push(note('Không có subagent.'));
           if (subsErr) extra.push(note(`Lỗi: ${subsErr?.message ?? subsErr}`));
-          for (const s of subs) {
+          for (const [si, s] of subs.entries()) {
             const st = stats[s.id];
             const item = node('div', 'flex flex-col px-1 py-0.5');
             item.append(
-              node('span', 'text-sm', `${st?.shortModel || '?'} · ${s.title}`),
+              node('span', 'text-sm', `${st?.shortModel || '?'} · ${subagentDisplayName(state2, s.id, si)}`),
               node('span', 'text-sm text-muted-foreground', subagentSubtitle(st)),
             );
             extra.push(item);

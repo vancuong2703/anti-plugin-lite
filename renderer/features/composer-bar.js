@@ -1,6 +1,6 @@
 import { el, injectStyle } from '../core/dom.js';
 import { getLang, tr } from '../core/i18n.js';
-import { pickQuotaBuckets, barModel, quotaGroupsModel, fmtPollInterval } from './quota.js';
+import { pickQuotaBuckets, barModel, quotaGroupsModel, fmtPollInterval, quotaRingColor } from './quota.js';
 
 const TRIGGER = '.surface-composer-card [data-testid="model-selector-trigger"]';
 const QUOTA_ITEM_SEL = '[data-agy-lite-item="quota5h"],[data-agy-lite-item="quotaWeek"]';
@@ -126,6 +126,10 @@ export const composerBarFeature = {
           n.percent = it.percent;
           const frac = Math.min(1, Math.max(0, (it.percent ?? 0) / 100));
           n.arc.setAttribute('stroke-dashoffset', String(C * (1 - frac)));
+          if (it.kind === 'quota5h' || it.kind === 'quotaWeek') {
+            const base = it.kind === 'quotaWeek' ? cWk : c5h;
+            if (n.arc.style) n.arc.style.stroke = quotaRingColor(it.percent, base);
+          }
         }
       }
     }
@@ -170,7 +174,7 @@ export const composerBarFeature = {
               el('span', { class: `h-1.5 w-1.5 rounded-full shrink-0 ${g.active ? 'bg-primary' : 'bg-muted-foreground/40'}` }),
               el('span', { class: 'text-sm font-medium truncate' }, g.name)));
           for (const b of g.buckets) {
-            const fillColor = b.window === 'weekly' ? cWk : c5h;
+            const fillColor = quotaRingColor(b.percent, b.window === 'weekly' ? cWk : c5h);
             const info = resetLabel(b);
             box.append(el('div', { class: 'flex flex-col gap-1 tabular-nums' },
               el('div', { class: 'flex items-center justify-between gap-2 text-xs' },

@@ -4,7 +4,7 @@ import { getLang, tr, fmtDateTime } from '../core/i18n.js';
 import { SETTINGS_UI, localizeGroup, localizeSetting } from '../settings-ui.js';
 import { formatTokens } from '../core/format.js';
 import { navigateToConversation } from '../core/navigate.js';
-import { fmtCountdown, fmtReset } from './quota.js';
+import { fmtCountdown, fmtReset, quotaRingColor } from './quota.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -42,7 +42,7 @@ const C = {
   btnPrimary: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-primary text-primary-foreground hover:opacity-90 border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
   btnGhost: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-2.5',
   badge: 'text-[10px] font-semibold leading-none bg-secondary text-secondary-foreground px-1.5 py-0.5 rounded-full select-none border border-border whitespace-nowrap shrink-0',
-  segWrap: 'inline-flex items-center rounded-full bg-secondary p-0.5 border border-border',
+  segWrap: 'inline-flex w-fit items-center rounded-full bg-secondary p-0.5 border border-border',
   segActive: 'px-2.5 h-6 rounded-full text-sm font-medium bg-background text-foreground shadow-sm cursor-pointer border-none transition-all whitespace-nowrap',
   segIdle: 'px-2.5 h-6 rounded-full text-sm font-normal bg-transparent text-muted-foreground hover:text-foreground cursor-pointer border-none transition-all whitespace-nowrap',
 };
@@ -671,7 +671,18 @@ export function createPanelFeature() {
       function convTitle(id) {
         let s;
         try { s = ctx.caps?.store?.getState?.()?.trajectorySummaries?.summaries?.[id]; } catch { /* no store */ }
-        return s?.summary || s?.annotations?.title || id.slice(0, 8);
+        const own = s?.summary || s?.annotations?.title;
+        if (own) return own;
+        let summaries = {};
+        try { summaries = ctx.caps?.store?.getState?.()?.trajectorySummaries?.summaries ?? {}; } catch { /* no store */ }
+        const e = summaries[id];
+        const meta = e?.trajectoryMetadata || {};
+        const parent = String(meta.parentConversationId || e?.parentConversationId || meta.parentCascadeId || e?.parentCascadeId || '').trim();
+        if (parent) {
+          const p = summaries[parent];
+          return `Subagent · ${p?.summary || p?.annotations?.title || parent.slice(0, 8)}`;
+        }
+        return `Hội thoại ${String(id).slice(0, 8)}`;
       }
 
       function loadAccounts() {
@@ -749,7 +760,7 @@ export function createPanelFeature() {
             }
             const ringColor = (signedOut && b.recovered)
               ? '#22c55e'
-              : (b.window === 'weekly' ? (settings.quotaWeekColor || '#22c55e') : (settings.quota5hColor || '#22c55e'));
+              : quotaRingColor(pct, b.window === 'weekly' ? (settings.quotaWeekColor || '#22c55e') : (settings.quota5hColor || '#22c55e'));
             return el('div', { class: 'agy-acc-ring-item', 'data-agy-lite-quota-ring': `${shortName}-${b.window}`, title: tip },
               makeQuotaRing(pct, ringColor),
               el('div', { class: 'agy-acc-ring-meta' },
@@ -871,7 +882,7 @@ export function createPanelFeature() {
         const lang = L();
         if (!settings.tokenStats) return [muted(tr(lang, 'Thống kê token đang tắt.', 'Token statistics are disabled.'))];
         const ranges = lang === 'en' ? [['today', 'Today'], ['7d', '7 days'], ['all', 'All time']] : RANGES;
-        const picker = el('div', { class: C.segWrap, 'data-agy-lite-ranges': true },
+        const picker = el('div', { class: C.segWrap, style: 'width:fit-content;align-self:flex-start', 'data-agy-lite-ranges': true },
           ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
             class: v === statsRange ? C.segActive : C.segIdle,
             onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));

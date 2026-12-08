@@ -134,6 +134,12 @@ export const searchEnhancerFeature = {
     async function run(query) {
       const mine = ++seq;
       let reply;
+      if (panel) {
+        panel.hidden = false;
+        countEl.textContent = '';
+        clearBody();
+        body.append(el('div', { 'data-agy-lite-search-loading': '', class: 'px-2.5 py-2 text-compact text-muted-foreground' }, 'Đang tìm…'));
+      }
       try {
         reply = await rpc.call('search.query', { query, scope, excludeIds: excludeIds() });
       } catch { reply = { results: [] }; }

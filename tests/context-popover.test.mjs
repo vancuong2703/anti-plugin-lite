@@ -228,3 +228,13 @@ test('session.state failure keeps the subagent section (M6)', async () => {
   assert.match(txt, /Lỗi: sfail/);
   assert.match(txt, /Opus · Tìm file/);
 });
+
+test('subagentDisplayName: title, summary, index fallback, never a full id', async () => {
+  const { subagentDisplayName } = await import('../renderer/features/context-popover.js');
+  const id = '123e4567-e89b-12d3-a456-426614174000';
+  const st = (e) => ({ trajectorySummaries: { summaries: { [id]: e } } });
+  assert.equal(subagentDisplayName(st({ annotations: { title: 'T' }, summary: 'S' }), id, 0), 'T');
+  assert.equal(subagentDisplayName(st({ summary: 'S' }), id, 0), 'S');
+  assert.equal(subagentDisplayName(st({}), id, 2), 'Subagent 3');
+  assert.equal(subagentDisplayName({}, id, 0), '123e4567');
+});

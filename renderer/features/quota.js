@@ -49,6 +49,15 @@ export function fmtTokens(n) {
   return String(Math.round(v));
 }
 
+// Ring colour: the user colour normally, orange when <= 20% left, red when <= 10%.
+export function quotaRingColor(remainingPercent, baseColor) {
+  const p = Number(remainingPercent);
+  if (remainingPercent == null || remainingPercent === '' || !Number.isFinite(p)) return baseColor;
+  if (p <= 10) return '#ef4444';
+  if (p <= 20) return '#f59e0b';
+  return baseColor;
+}
+
 const fmt1 = (n) => String(Math.round(n * 10) / 10);
 
 export function fmtReset(iso) {
