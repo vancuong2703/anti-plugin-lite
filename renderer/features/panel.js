@@ -24,21 +24,27 @@ function closeIcon() {
 }
 
 const C = {
-  backdrop: 'fixed inset-0 z-[5000] flex items-center justify-center settings-modal-backdrop p-8',
-  dialog: 'agy-dialog bg-background w-full h-full overflow-hidden flex flex-col relative settings-modal-container outline-none animate-modalScaleIn max-w-5xl max-h-[80vh] rounded-2xl shadow-2xl border',
+  backdrop: 'fixed inset-0 z-[5000] flex items-center justify-center settings-modal-backdrop bg-black/30 p-8',
+  dialog: 'agy-dialog bg-background w-full h-full overflow-hidden flex flex-col relative settings-modal-container outline-none animate-modalScaleIn max-w-5xl max-h-[80vh] rounded-2xl shadow-2xl border border-border',
   close: 'agy-button agy-button-icon-lg inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-transparent text-muted-foreground hover:text-foreground hover:bg-secondary focus-visible:text-foreground focus-visible:bg-secondary h-7 w-7 shrink-0 flex items-center justify-center rounded-lg absolute z-30 no-focus-ring top-4 right-4',
-  searchWrap: 'agy-field focus-within-ring relative flex items-center h-8 rounded-lg bg-sidebar-muted border border-border',
+  searchWrap: 'agy-field focus-within-ring relative flex items-center h-8 rounded-full bg-sidebar-muted border border-border',
   search: 'w-full h-full !pl-7 pr-7 bg-transparent outline-none no-focus-ring text-sm text-foreground placeholder:text-muted-foreground',
   navGroup: 'm-0 text-sm font-medium text-muted-foreground select-none',
-  navSel: 'flex items-center gap-1.5 w-full px-2 py-1 rounded-lg cursor-pointer border-none text-left transition-all outline-none bg-sidebar-secondary',
+  navSel: 'flex items-center gap-1.5 w-full px-2.5 py-1.5 rounded-lg cursor-pointer border-none text-left transition-colors outline-none no-focus-ring bg-sidebar-secondary',
   navSelSpan: 'transition-colors select-none truncate flex-1 text-foreground',
-  navUns: 'flex items-center gap-1.5 w-full px-2 py-1 rounded-lg cursor-pointer border-none text-left transition-all outline-none hover:bg-sidebar-muted',
+  navUns: 'flex items-center gap-1.5 w-full px-2.5 py-1.5 rounded-lg cursor-pointer border-none text-left transition-colors outline-none no-focus-ring bg-transparent hover:bg-sidebar-muted',
   navUnsSpan: 'transition-colors select-none truncate flex-1 text-secondary-foreground group-hover/nav-item:text-foreground',
   title: 'text-2xl m-0 font-medium truncate flex-1 text-foreground',
-  row: 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
+  row: 'py-2.5 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
   sw: 'relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out shrink-0 h-6 w-11',
   knob: 'inline-block rounded-full bg-white transition-transform duration-200 ease-in-out shadow-sm h-4 w-4',
-  btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
+  btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:bg-secondary/80 hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
+  btnPrimary: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-primary text-primary-foreground hover:opacity-90 border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
+  btnGhost: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-2.5',
+  badge: 'text-[10px] font-semibold leading-none bg-secondary text-secondary-foreground px-1.5 py-0.5 rounded-full select-none border border-border whitespace-nowrap shrink-0',
+  segWrap: 'inline-flex items-center rounded-full bg-secondary p-0.5 border border-border',
+  segActive: 'px-2.5 h-6 rounded-full text-sm font-medium bg-background text-foreground shadow-sm cursor-pointer border-none transition-all whitespace-nowrap',
+  segIdle: 'px-2.5 h-6 rounded-full text-sm font-normal bg-transparent text-muted-foreground hover:text-foreground cursor-pointer border-none transition-all whitespace-nowrap',
 };
 
 export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
@@ -57,19 +63,29 @@ const CSS = `
 [data-agy-lite-entry][data-agy-lite-fallback]:hover{background:var(--accent,rgba(128,128,128,.18))}
 [data-agy-lite-entry][data-active="true"]{background:var(--sidebar-muted,rgba(128,128,128,.18))}
 .agy-acc-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-top:6px}
-.agy-acc-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-radius:9999px;border:1px solid var(--border,rgba(128,128,128,.24));background:var(--sidebar-muted,rgba(128,128,128,.06));min-width:0}
-.agy-acc-pill-name{font-size:12px;font-weight:600;color:var(--foreground,inherit);white-space:nowrap;flex-shrink:0}
+.agy-acc-pill{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-radius:9999px;border:1px solid var(--border);background:var(--muted);min-width:0;transition:background-color 140ms ease}
+.agy-acc-pill:hover{background:var(--secondary)}
+.agy-acc-pill-name{font-size:var(--text-sm,12px);font-weight:500;color:var(--foreground);white-space:nowrap;flex-shrink:0}
 .agy-acc-rings{display:flex;align-items:center;gap:10px;min-width:0}
-.agy-acc-ring-item{display:inline-flex;align-items:center;gap:5px;min-width:0}
+.agy-acc-ring-item{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .agy-acc-ring-svg{width:26px;height:26px;transform:rotate(-90deg);flex-shrink:0}
-.agy-acc-ring-meta{display:flex;flex-direction:column;line-height:1.15;min-width:0}
-.agy-acc-ring-pct{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
-.agy-acc-ring-sub{font-size:10px;color:var(--muted-foreground,#8a8f98);white-space:nowrap}
+.agy-acc-ring-meta{display:flex;flex-direction:column;line-height:1.2;min-width:0}
+.agy-acc-ring-pct{font-size:var(--text-sm,12px);font-weight:500;color:var(--foreground);font-variant-numeric:tabular-nums}
+.agy-acc-ring-sub{font-size:11px;color:var(--muted-foreground);white-space:nowrap}
 `;
 
 const RING_COLOR_KEYS = new Set(['quota5hColor', 'quotaWeekColor', 'contextColor']);
-const RING_R = 10.5;
+const CHEVRON_RIGHT_D = 'M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z';
+const RING_R = 13;
 const RING_C = 2 * Math.PI * RING_R;
+
+function chevronIcon(expanded) {
+  return svgEl('svg', {
+    width: 14, height: 14, viewBox: '0 -960 960 960', fill: 'currentColor',
+    class: `shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`,
+    'aria-hidden': 'true',
+  }, svgEl('path', { d: CHEVRON_RIGHT_D }));
+}
 
 function shortGroupName(name) {
   const s = String(name || '');
@@ -101,11 +117,11 @@ function compactCountdown(iso, nowMs, lang) {
 function makeQuotaRing(percent, color) {
   const frac = Math.min(1, Math.max(0, (Number(percent) || 0) / 100));
   const offset = RING_C * (1 - frac);
-  return svgEl('svg', { class: 'agy-acc-ring-svg', viewBox: '0 0 28 28', 'aria-hidden': 'true' },
-    svgEl('circle', { cx: '14', cy: '14', r: String(RING_R), fill: 'none', stroke: 'var(--border, rgba(128,128,128,0.28))', 'stroke-width': '3' }),
+  return svgEl('svg', { class: 'agy-acc-ring-svg', viewBox: '0 0 32 32', 'shape-rendering': 'geometricPrecision', 'aria-hidden': 'true' },
+    svgEl('circle', { cx: '16', cy: '16', r: String(RING_R), fill: 'transparent', stroke: 'currentColor', 'stroke-opacity': '0.35', class: 'text-muted-foreground', 'stroke-width': '3' }),
     svgEl('circle', {
-      cx: '14', cy: '14', r: String(RING_R), fill: 'none', stroke: color, 'stroke-width': '3',
-      'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(offset), 'stroke-linecap': 'round',
+      cx: '16', cy: '16', r: String(RING_R), fill: 'transparent', stroke: color, 'stroke-width': '4',
+      'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(offset), 'stroke-linecap': 'butt',
     }));
 }
 
@@ -132,8 +148,8 @@ const PROTOCOL_OPTIONS = [
   ['gemini', 'Google Gemini', 'Chuẩn Google Generative Language API (x-goog-api-key).'],
 ];
 const PROTOCOL_LABELS = Object.fromEntries(PROTOCOL_OPTIONS.map(([k, l]) => [k, l]));
-const INPUT_CLS = 'w-full h-8 px-2.5 rounded-lg bg-sidebar-muted border border-border text-sm text-foreground outline-none';
-const TEXTAREA_CLS = 'w-full min-h-[72px] p-2 rounded-lg bg-sidebar-muted border border-border text-sm text-foreground outline-none';
+const INPUT_CLS = 'agy-field w-full h-8 px-3 rounded-full bg-muted border border-border text-sm text-foreground placeholder:text-muted-foreground outline-none focus-within-ring transition-colors';
+const TEXTAREA_CLS = 'agy-textarea w-full min-h-[72px] p-2.5 rounded-lg bg-muted border border-border text-sm text-foreground placeholder:text-muted-foreground outline-none transition-colors resize-y';
 
 const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['all', 'Tất cả']];
 const COLOR_PRESETS = [['#22c55e', 'Xanh lá'], ['#3b82f6', 'Xanh dương'], ['#a855f7', 'Tím'], ['#eab308', 'Vàng'], ['#ef4444', 'Đỏ'], ['#71717a', 'Xám']];
@@ -373,22 +389,23 @@ export function createPanelFeature() {
       }
 
       function providersBody() {
+        const lang = L();
         const out = [];
         const addBtn = el('button', {
           type: 'button',
           class: C.btn,
           'data-agy-lite-provider-add': true,
           onclick: () => openProviderForm(null),
-        }, '+ Thêm nhà cung cấp');
+        }, tr(lang, '+ Thêm nhà cung cấp', '+ Add provider'));
         out.push(el('div', { class: 'flex items-center justify-between gap-3' },
-          el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(L(), 'API key được lưu cục bộ (chế độ 0600) và không bao giờ gửi ra ngoài giao diện.', 'API keys are stored locally (mode 0600) and never exposed to the UI.')),
+          el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(lang, 'API key được lưu cục bộ (chế độ 0600) và không bao giờ gửi ra ngoài giao diện.', 'API keys are stored locally (mode 0600) and never exposed to the UI.')),
           addBtn));
 
         if (provState.notice) {
           out.push(el('div', { class: 'text-sm text-secondary-foreground', 'data-agy-lite-provider-notice': true }, provState.notice));
         }
         if (provState.err) {
-          out.push(el('div', { class: 'text-sm', style: 'color: var(--destructive, #e5534b)' }, `Lỗi: ${provState.err}`));
+          out.push(el('div', { class: 'text-sm', style: 'color: var(--destructive, #e5534b)' }, `${tr(lang, 'Lỗi', 'Error')}: ${provState.err}`));
         }
 
         if (provForm) {
@@ -397,7 +414,7 @@ export function createPanelFeature() {
             ? el('div', { class: 'flex flex-wrap gap-1.5' },
                 provState.presets.map((pr) => el('button', {
                   type: 'button',
-                  class: 'px-2 py-1 rounded-md text-xs border border-border bg-secondary text-secondary-foreground hover:text-foreground cursor-pointer',
+                  class: 'agy-button agy-button-xs px-2.5 h-6 rounded-full text-sm border border-border bg-secondary text-secondary-foreground hover:text-foreground transition-colors cursor-pointer whitespace-nowrap',
                   'data-agy-lite-preset': pr.id,
                   onclick: () => {
                     f.protocol = pr.protocol;
@@ -407,11 +424,11 @@ export function createPanelFeature() {
                     f.msg = '';
                     render();
                   },
-                }, pr.label)))
+                }, pr.id === 'custom' ? tr(lang, 'Tùy chỉnh', 'Custom') : pr.label)))
             : null;
 
           const nameInput = el('input', {
-            type: 'text', class: INPUT_CLS, value: f.name, placeholder: 'Ví dụ: OpenRouter, DeepSeek, Ollama…',
+            type: 'text', class: INPUT_CLS, value: f.name, placeholder: tr(lang, 'Ví dụ: OpenRouter, DeepSeek, Ollama…', 'e.g. OpenRouter, DeepSeek, Ollama…'),
             'data-agy-lite-prov-name': true,
             oninput: (ev) => { f.name = ev.target.value ?? ''; },
           });
@@ -424,13 +441,15 @@ export function createPanelFeature() {
             type: f.showKey ? 'text' : 'password',
             class: INPUT_CLS,
             value: f.apiKey,
-            placeholder: f.hasSavedKey ? `Đã lưu (${f.apiKeyPreview}) — để trống để giữ nguyên` : 'sk-… (để trống nếu dùng Ollama/LM Studio local)',
+            placeholder: f.hasSavedKey
+              ? tr(lang, `Đã lưu (${f.apiKeyPreview}) — để trống để giữ nguyên`, `Saved (${f.apiKeyPreview}) — leave blank to keep`)
+              : tr(lang, 'sk-… (để trống nếu dùng Ollama/LM Studio local)', 'sk-… (leave blank for local Ollama/LM Studio)'),
             'data-agy-lite-prov-key': true,
             oninput: (ev) => { f.apiKey = ev.target.value ?? ''; },
           });
           const modelsInput = el('textarea', {
             class: TEXTAREA_CLS,
-            placeholder: 'Mỗi dòng hoặc phân cách dấu phẩy 1 model ID…',
+            placeholder: tr(lang, 'Mỗi dòng hoặc phân cách dấu phẩy 1 model ID…', 'One model ID per line or comma-separated…'),
             'data-agy-lite-prov-models': true,
             oninput: (ev) => { f.modelsText = ev.target.value ?? ''; },
           }, f.modelsText);
@@ -449,11 +468,11 @@ export function createPanelFeature() {
             class: 'agy-card bg-transparent rounded-xl border border-border p-4 flex flex-col gap-3',
             'data-agy-lite-provider-form': true,
           },
-            el('div', { class: 'font-medium' }, f.id ? 'Sửa nhà cung cấp' : 'Thêm nhà cung cấp mới'),
-            presetBar ? el('div', { class: 'flex flex-col gap-1' }, el('span', { class: 'text-xs text-muted-foreground' }, 'Chọn nhanh preset'), presetBar) : null,
-            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-xs text-muted-foreground' }, 'Tên hiển thị'), nameInput),
+            el('div', { class: 'font-medium text-foreground' }, f.id ? tr(lang, 'Sửa nhà cung cấp', 'Edit provider') : tr(lang, 'Thêm nhà cung cấp mới', 'Add new provider')),
+            presetBar ? el('div', { class: 'flex flex-col gap-1.5' }, el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Chọn nhanh preset', 'Quick presets')), presetBar) : null,
+            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Tên hiển thị', 'Display name')), nameInput),
             el('div', { class: 'flex items-center justify-between gap-2' },
-              el('span', { class: 'text-xs text-muted-foreground' }, 'Giao thức'),
+              el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Giao thức', 'Protocol')),
               selectCtl.renderTrigger({
                 key: 'provProtocol',
                 value: f.protocol,
@@ -461,47 +480,47 @@ export function createPanelFeature() {
                 disabled: f.busy,
                 onSelect: (val) => { f.protocol = val; render(); },
               })),
-            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-xs text-muted-foreground' }, 'Base URL'), urlInput),
+            el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-sm text-muted-foreground' }, 'Base URL'), urlInput),
             el('div', { class: 'flex flex-col gap-1' },
-              el('label', { class: 'text-xs text-muted-foreground' }, 'API Key'),
+              el('label', { class: 'text-sm text-muted-foreground' }, 'API Key'),
               el('div', { class: 'flex items-center gap-1.5' },
                 keyInput,
                 el('button', {
-                  type: 'button', class: C.btn,
+                  type: 'button', class: C.btnGhost,
                   onclick: () => { f.showKey = !f.showKey; render(); },
-                }, f.showKey ? 'Ẩn' : 'Hiện'))),
+                }, f.showKey ? tr(lang, 'Ẩn', 'Hide') : tr(lang, 'Hiện', 'Show')))),
             el('div', { class: 'flex flex-col gap-1' },
               el('div', { class: 'flex items-center justify-between gap-2' },
-                el('label', { class: 'text-xs text-muted-foreground' }, 'Danh sách Model'),
+                el('label', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Danh sách Model', 'Models')),
                 el('button', {
                   type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-fetch-models': true,
                   onclick: async () => {
-                    f.busy = true; f.msg = 'Đang tải danh sách model…'; f.msgTone = 'info'; render();
+                    f.busy = true; f.msg = tr(lang, 'Đang tải danh sách model…', 'Fetching models…'); f.msgTone = 'info'; render();
                     try {
                       const r = await rpc.call('providers.models', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey });
                       if (r?.ok) {
                         f.fetchedModels = r.models || [];
                         if (!f.modelsText.trim() && f.fetchedModels.length) f.modelsText = f.fetchedModels.slice(0, 10).join('\n');
-                        f.msg = `Đã tải ${f.fetchedModels.length} model.`; f.msgTone = 'ok';
+                        f.msg = tr(lang, `Đã tải ${f.fetchedModels.length} model.`, `Fetched ${f.fetchedModels.length} models.`); f.msgTone = 'ok';
                       } else {
-                        f.msg = r?.error || 'Không tải được danh sách model.'; f.msgTone = 'error';
+                        f.msg = r?.error || tr(lang, 'Không tải được danh sách model.', 'Failed to fetch models.'); f.msgTone = 'error';
                       }
                     } catch (e) {
                       f.msg = String(e?.message ?? e); f.msgTone = 'error';
                     } finally { f.busy = false; render(); }
                   },
-                }, 'Tải model')),
+                }, tr(lang, 'Tải model', 'Fetch models'))),
               modelsInput,
               f.fetchedModels.length
-                ? el('div', { class: 'flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1' },
+                ? el('div', { class: 'flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1', 'data-native-scrollbar': '' },
                     f.fetchedModels.slice(0, 40).map((m) => el('button', {
                       type: 'button',
-                      class: `px-2 py-0.5 rounded text-xs border cursor-pointer ${selectedModels.has(m) ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border'}`,
+                      class: `px-2 py-0.5 rounded-full text-sm border transition-colors cursor-pointer ${selectedModels.has(m) ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border hover:text-foreground'}`,
                       onclick: () => toggleModelChip(m),
                     }, m)))
                 : null),
             f.msg ? el('div', {
-              class: 'text-xs',
+              class: 'text-sm',
               'data-agy-lite-prov-msg': true,
               style: f.msgTone === 'error' ? 'color: var(--destructive, #e5534b)' : (f.msgTone === 'ok' ? 'color: #22c55e' : ''),
             }, f.msg) : null,
@@ -509,23 +528,23 @@ export function createPanelFeature() {
               el('button', {
                 type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-test': true,
                 onclick: async () => {
-                  f.busy = true; f.msg = 'Đang kiểm tra kết nối…'; f.msgTone = 'info'; render();
+                  f.busy = true; f.msg = tr(lang, 'Đang kiểm tra kết nối…', 'Testing connection…'); f.msgTone = 'info'; render();
                   try {
                     const firstModel = f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).find(Boolean) || '';
                     const r = await rpc.call('providers.test', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey, model: firstModel });
                     if (r?.ok) {
-                      f.msg = `Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`; f.msgTone = 'ok';
+                      f.msg = tr(lang, `Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`, `Connected (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} models).`); f.msgTone = 'ok';
                     } else {
-                      f.msg = r?.error || 'Kiểm tra kết nối thất bại.'; f.msgTone = 'error';
+                      f.msg = r?.error || tr(lang, 'Kiểm tra kết nối thất bại.', 'Connection test failed.'); f.msgTone = 'error';
                     }
                   } catch (e) {
                     f.msg = String(e?.message ?? e); f.msgTone = 'error';
                   } finally { f.busy = false; render(); }
                 },
-              }, 'Kiểm tra kết nối'),
-              el('button', { type: 'button', class: C.btn, disabled: f.busy, onclick: () => { provForm = null; render(); } }, 'Hủy'),
+              }, tr(lang, 'Kiểm tra kết nối', 'Test connection')),
+              el('button', { type: 'button', class: C.btnGhost, disabled: f.busy, onclick: () => { provForm = null; render(); } }, tr(lang, 'Hủy', 'Cancel')),
               el('button', {
-                type: 'button', class: C.btn, disabled: f.busy, 'data-agy-lite-prov-save': true,
+                type: 'button', class: C.btnPrimary, disabled: f.busy, 'data-agy-lite-prov-save': true,
                 onclick: async () => {
                   f.busy = true; f.msg = ''; render();
                   try {
@@ -538,11 +557,11 @@ export function createPanelFeature() {
                       models: f.modelsText,
                     });
                     if (!r?.ok) {
-                      f.msg = r?.error || 'Không lưu được nhà cung cấp.'; f.msgTone = 'error'; f.busy = false; render();
+                      f.msg = r?.error || tr(lang, 'Không lưu được nhà cung cấp.', 'Failed to save provider.'); f.msgTone = 'error'; f.busy = false; render();
                       return;
                     }
                     provForm = null;
-                    provState.notice = `Đã lưu nhà cung cấp "${r.provider.name}".`;
+                    provState.notice = tr(lang, `Đã lưu nhà cung cấp "${r.provider.name}".`, `Saved provider "${r.provider.name}".`);
                     if (!settings.externalDefaultModel && r.provider.models?.length) {
                       await change({ externalDefaultModel: `${r.provider.id}::${r.provider.models[0]}` });
                     }
@@ -551,52 +570,52 @@ export function createPanelFeature() {
                     f.msg = String(e?.message ?? e); f.msgTone = 'error'; f.busy = false; render();
                   }
                 },
-              }, 'Lưu')));
+              }, tr(lang, 'Lưu', 'Save'))));
           out.push(formCard);
         }
 
         if (provState.status === 'loading' && !provState.providers.length) {
-          out.push(muted('Đang tải danh sách nhà cung cấp…'));
+          out.push(muted(tr(lang, 'Đang tải danh sách nhà cung cấp…', 'Loading providers…')));
         } else {
           const rows = provState.providers.length
             ? provState.providers.map((p) => {
-                const sub = `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)} · ${(p.models || []).length} model · ${p.hasApiKey ? `Key ${p.apiKeyPreview}` : 'Không cần key'}`;
-                return rowEl(p.name, sub, el('div', { class: 'flex items-center gap-1.5' },
+                const sub = `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)} · ${(p.models || []).length} model · ${p.hasApiKey ? `Key ${p.apiKeyPreview}` : tr(lang, 'Không cần key', 'No key required')}`;
+                return rowEl(p.name, sub, el('div', { class: 'flex items-center gap-1' },
                   el('button', {
-                    type: 'button', class: C.btn, 'data-agy-lite-prov-test-row': p.id,
+                    type: 'button', class: C.btnGhost, 'data-agy-lite-prov-test-row': p.id,
                     onclick: async () => {
-                      provState.notice = `Đang kiểm tra ${p.name}…`; render();
+                      provState.notice = tr(lang, `Đang kiểm tra ${p.name}…`, `Testing ${p.name}…`); render();
                       try {
                         const r = await rpc.call('providers.test', { id: p.id, model: p.models?.[0] || '' });
                         provState.notice = r?.ok
-                          ? `${p.name}: Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`
-                          : `${p.name}: ${r?.error || 'Thất bại'}`;
+                          ? tr(lang, `${p.name}: Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`, `${p.name}: Connected (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} models).`)
+                          : `${p.name}: ${r?.error || tr(lang, 'Thất bại', 'Failed')}`;
                       } catch (e) { provState.notice = `${p.name}: ${e?.message ?? e}`; }
                       render();
                     },
-                  }, 'Kiểm tra'),
+                  }, tr(lang, 'Kiểm tra', 'Test')),
                   el('button', {
-                    type: 'button', class: C.btn, 'data-agy-lite-prov-edit': p.id,
+                    type: 'button', class: C.btnGhost, 'data-agy-lite-prov-edit': p.id,
                     onclick: () => openProviderForm(p),
-                  }, 'Sửa'),
+                  }, tr(lang, 'Sửa', 'Edit')),
                   el('button', {
-                    type: 'button', class: C.btn, 'data-agy-lite-prov-del': p.id,
+                    type: 'button', class: C.btnGhost, 'data-agy-lite-prov-del': p.id,
                     onclick: async () => {
                       await rpc.call('providers.delete', { id: p.id });
                       if ((settings.externalDefaultModel || '').startsWith(`${p.id}::`)) {
                         settings = { ...settings, externalDefaultModel: '' };
                         applySettings?.(settings);
                       }
-                      provState.notice = `Đã xóa nhà cung cấp "${p.name}".`;
+                      provState.notice = tr(lang, `Đã xóa nhà cung cấp "${p.name}".`, `Removed provider "${p.name}".`);
                       loadProviders();
                     },
-                  }, 'Xóa')), { id: `prov-${p.id}` });
+                  }, tr(lang, 'Xóa', 'Delete'))), { id: `prov-${p.id}` });
               })
-            : [textRow('Chưa có nhà cung cấp nào. Bấm "+ Thêm nhà cung cấp" để gắn API key.', 0)];
-          out.push(section('Danh sách nhà cung cấp', rows));
+            : [textRow(tr(lang, 'Chưa có nhà cung cấp nào. Bấm "+ Thêm nhà cung cấp" để gắn API key.', 'No providers yet. Click "+ Add provider" above to configure an API key.'), 0)];
+          out.push(section(tr(lang, 'Danh sách nhà cung cấp', 'Configured providers'), rows));
         }
 
-        const modelOptions = [['', 'Chưa chọn', 'Không chỉ định model API ngoài mặc định.']];
+        const modelOptions = [['', tr(lang, 'Chưa chọn', 'Not set'), tr(lang, 'Không chỉ định model API ngoài mặc định.', 'No default external API model selected.')]];
         for (const p of provState.providers) {
           for (const m of (p.models || [])) {
             modelOptions.push([`${p.id}::${m}`, `${p.name} / ${m}`, `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)}`]);
@@ -604,8 +623,10 @@ export function createPanelFeature() {
         }
         const modeDef = SETTINGS_UI.find((x) => x.key === 'externalMode');
         const permDef = SETTINGS_UI.find((x) => x.key === 'externalPermission');
-        out.push(section('Sử dụng model API ngoài', [
-          rowEl('Model API mặc định', 'Áp dụng cho chế độ Trực tiếp (0 quota Agy) và Subagent / Orchestrator.',
+        out.push(section(tr(lang, 'Sử dụng model API ngoài', 'External model usage'), [
+          rowEl(
+            tr(lang, 'Model API mặc định', 'Default API model'),
+            tr(lang, 'Áp dụng cho chế độ Trực tiếp (0 quota Agy) và Subagent / Orchestrator.', 'Used for Direct API mode (0 Agy quota) and Subagent / Orchestrator.'),
             (lid, did) => selectCtl.renderTrigger({
               key: 'externalDefaultModel',
               value: settings.externalDefaultModel || '',
@@ -850,9 +871,9 @@ export function createPanelFeature() {
         const lang = L();
         if (!settings.tokenStats) return [muted(tr(lang, 'Thống kê token đang tắt.', 'Token statistics are disabled.'))];
         const ranges = lang === 'en' ? [['today', 'Today'], ['7d', '7 days'], ['all', 'All time']] : RANGES;
-        const picker = el('div', { class: 'flex items-center gap-1', 'data-agy-lite-ranges': true },
+        const picker = el('div', { class: C.segWrap, 'data-agy-lite-ranges': true },
           ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
-            class: `px-2.5 py-1 rounded-md text-sm cursor-pointer border-none ${v === statsRange ? 'bg-secondary text-foreground' : 'bg-transparent text-muted-foreground hover:text-foreground'}`,
+            class: v === statsRange ? C.segActive : C.segIdle,
             onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
         const out = [picker];
         if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted(tr(lang, 'Đang quét…', 'Scanning…'))); return out; }
@@ -920,22 +941,22 @@ export function createPanelFeature() {
                   return el('span', { class: 'inline-block h-3 w-3 rounded-full border border-border shrink-0', style: `background:${hex}` });
                 });
                 rows.push(el('div', { 'data-agy-lite-color-group': true },
-                  rowEl(
-                    tr(lang, 'Màu vòng chỉ báo', 'Indicator ring colors'),
-                    tr(lang, 'Tùy chỉnh màu cho vòng quota 5 giờ, tuần và context.', 'Customize colors for 5h quota, weekly quota, and context rings.'),
-                    el('div', { class: 'flex items-center gap-2' },
-                      el('div', { class: 'flex items-center gap-1' }, dots),
-                      el('button', {
-                        type: 'button',
-                        class: C.btn,
-                        'data-agy-lite-color-expand': true,
-                        'aria-expanded': String(colorExpanded),
-                        onclick: () => { colorExpanded = !colorExpanded; render(); },
-                      }, tr(lang, colorExpanded ? 'Thu gọn' : 'Mở rộng', colorExpanded ? 'Collapse' : 'Expand'))),
-                    { off: colorsOff, id: 'ring-colors' },
-                  )));
+                  el('button', {
+                    type: 'button',
+                    'data-agy-lite-color-expand': true,
+                    'aria-expanded': String(colorExpanded),
+                    class: `${C.row} text-left cursor-pointer border-none outline-none hover:bg-secondary/40 transition-colors ${colorsOff ? 'opacity-50' : ''}`,
+                    onclick: () => { colorExpanded = !colorExpanded; render(); },
+                  },
+                  el('div', { class: 'min-w-0 flex-1 flex flex-col gap-0.5' },
+                    el('span', { class: colorsOff ? 'text-muted-foreground' : 'text-foreground' }, tr(lang, 'Màu vòng chỉ báo', 'Indicator ring colors')),
+                    el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Tùy chỉnh màu cho vòng quota 5 giờ, tuần và context.', 'Customize colors for 5h quota, weekly quota, and context rings.'))),
+                  el('div', { class: 'shrink-0 flex items-center gap-2' },
+                    el('div', { class: 'flex items-center gap-1' }, dots),
+                    el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, colorExpanded ? 'Thu gọn' : 'Mở rộng', colorExpanded ? 'Collapse' : 'Expand')),
+                    chevronIcon(colorExpanded)))));
                 if (colorExpanded) {
-                  rows.push(el('div', { 'data-agy-lite-color-drawer': true, class: 'bg-sidebar-muted/40 pl-3 divide-y divide-border' },
+                  rows.push(el('div', { 'data-agy-lite-color-drawer': true, class: 'bg-muted/40 pl-3 divide-y divide-border' },
                     colorItems.map(settingRow)));
                 }
               }
@@ -1057,15 +1078,14 @@ export function createPanelFeature() {
         searchEl = el('input', { type: 'text', class: C.search, placeholder: tr(lang, 'Tìm cài đặt', 'Search settings'), 'aria-label': tr(lang, 'Tìm cài đặt', 'Search settings'), 'data-agy-lite-search': true,
           oninput: (ev) => { query = ev.target.value ?? ''; render(); } });
         const version = ctx.version ?? globalThis.__agyLite?.version;
-        navEl = el('div', { class: 'flex-1 flex flex-col gap-1 pb-3 overflow-y-auto' });
-        const navCol = el('div', { class: 'h-full w-full flex flex-col bg-sidebar' },
-          el('div', { class: 'flex-1 flex flex-col gap-1 pb-3 overflow-y-auto' },
+        navEl = el('div', { class: 'flex flex-col gap-1' });
+        const navCol = el('div', { class: 'h-full w-full flex flex-col bg-sidebar border-r border-border' },
+          el('div', { class: 'flex-1 flex flex-col gap-1 pb-3 overflow-y-auto', 'data-native-scrollbar': '' },
             el('div', { class: 'flex flex-col gap-1' },
               el('div', { class: 'sticky top-0 bg-sidebar px-2 pt-3 pb-1' }, el('div', { class: C.searchWrap }, searchIcon(), searchEl)),
               navEl)),
-          el('div', { class: 'flex flex-col border-t border-solid border-sidebar-border py-2' },
+          el('div', { class: 'flex flex-col border-t border-solid border-border py-2' },
             el('div', { class: 'mx-4 py-1 text-sm text-muted-foreground select-none' }, `Agy Lite${version != null ? ` ${version}` : ''}`)));
-        navEl.className = 'flex flex-col gap-1';
         contentEl = el('div', { class: 'p-6 flex flex-col gap-4 w-full max-w-2xl mx-auto' });
         const body = el('div', { class: 'flex-1 overflow-hidden min-h-0' },
           el('div', { class: 'h-full w-full bg-background text-foreground overflow-hidden' },
@@ -1074,10 +1094,7 @@ export function createPanelFeature() {
                 el('div', { class: 'relative flex w-full h-full outline-none' },
                   el('div', { class: 'flex', style: 'position: relative; width: 200px; flex-shrink: 0; overflow: hidden;' }, navCol),
                   el('div', { style: 'position: relative; flex-grow: 1; flex-basis: 0px; min-width: 0px;' },
-                    el('div', { class: 'relative w-full h-full min-h-0 flex-grow flex flex-col' },
-                      el('div', { class: 'flex w-full h-full overflow-auto min-h-0', style: 'mask-image: linear-gradient(black calc(100% - 8px), transparent);' },
-                        el('div', { class: 'grow w-full' },
-                          el('div', { class: 'w-full bg-transparent h-full overflow-y-auto' }, contentEl))))))))));
+                    el('div', { class: 'w-full h-full overflow-y-auto bg-transparent', 'data-native-scrollbar': '' }, contentEl)))))));
         const dialog = el('div', { class: C.dialog, role: 'dialog', 'aria-label': 'Agy Lite', 'aria-modal': 'true' },
           el('button', { type: 'button', class: C.close, 'aria-label': tr(lang, 'Đóng', 'Close'), onclick: close }, closeIcon()),
           body);

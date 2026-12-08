@@ -286,7 +286,7 @@ test('native markup: backdrop, dialog, close button, nav and switch classes', ()
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
-    assert.equal(panel.className, 'fixed inset-0 z-[5000] flex items-center justify-center settings-modal-backdrop p-8');
+    assert.equal(panel.className, 'fixed inset-0 z-[5000] flex items-center justify-center settings-modal-backdrop bg-black/30 p-8');
     const dialog = find(panel, '[role="dialog"]');
     assert.equal(dialog.attrs['aria-modal'], 'true');
     assert.match(dialog.className, /max-w-5xl/);
@@ -385,7 +385,7 @@ test('stats: range row, default 7d, loading then totals and footer', async () =>
     assert.deepEqual(calls, [['stats.usage', { range: '7d' }]]);
     assert.match(panel.textContent, /Đang quét…/);
     assert.deepEqual(['today', '7d', 'all'].map((v) => rangeBtn(panel, v).textContent), ['Hôm nay', '7 ngày', 'Tất cả']);
-    assert.match(rangeBtn(panel, '7d').className, /bg-secondary text-foreground/);
+    assert.match(rangeBtn(panel, '7d').className, /bg-background text-foreground/);
     assert.match(rangeBtn(panel, 'all').className, /text-muted-foreground/);
     d.res(REPLY); await tick(); await tick();
     const t = panel.textContent;
@@ -405,7 +405,7 @@ test('stats: changing range calls rpc and ignores stale reply', async () => {
     ds[1].res({ ...REPLY, scanned: 9 }); await tick(); await tick();
     ds[0].res({ ...REPLY, scanned: 1 }); await tick(); await tick();
     assert.match(panel.textContent, /Đã quét 9 hội thoại/);
-    assert.match(rangeBtn(panel, 'all').className, /bg-secondary text-foreground/);
+    assert.match(rangeBtn(panel, 'all').className, /bg-background text-foreground/);
   } finally { m.un(); m.restore(); }
 });
 

@@ -58,30 +58,40 @@ const CSS = `
 [${POPOVER_ATTR}] {
   position: fixed;
   z-index: 2147483645;
-  width: 310px;
+  width: 316px;
   max-width: calc(100vw - 16px);
-  font-size: 12.5px;
+  font-size: var(--text-compact, 13px);
 }
 [${POPOVER_ATTR}] .agy-ext-modes {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--secondary);
+  border: 1px solid var(--border);
 }
 [${POPOVER_ATTR}] .agy-ext-mode-btn {
-  padding: 5px 6px;
-  border-radius: 7px;
-  border: 1px solid var(--border, rgba(128,128,128,0.25));
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  border: none;
   background: transparent;
-  color: var(--muted-foreground, #8a8f98);
-  font-size: 11px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm, 12px);
+  font-weight: 400;
   cursor: pointer;
   text-align: center;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+[${POPOVER_ATTR}] .agy-ext-mode-btn:hover {
+  color: var(--foreground);
 }
 [${POPOVER_ATTR}] .agy-ext-mode-btn[data-active="true"] {
-  background: var(--secondary, rgba(128,128,128,0.2));
-  color: var(--foreground, inherit);
-  border-color: var(--foreground, currentColor);
-  font-weight: 600;
+  background: var(--background);
+  color: var(--foreground);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
 }
 [${POPOVER_ATTR}] .agy-ext-models {
   max-height: 220px;
@@ -99,42 +109,42 @@ const CSS = `
   z-index: 2147483640;
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
-  border: 1px solid var(--border, rgba(128,128,128,0.3));
-  background: var(--background, #141416);
-  color: var(--foreground, #f4f4f5);
-  box-shadow: 0 18px 48px rgba(0,0,0,0.36);
+  border-radius: var(--nux-radius-2xl, 20px);
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: 0 18px 48px rgba(0,0,0,0.22);
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-base, 14px);
 }
 [${DRAWER_ATTR}] .agy-dc-hdr {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border, rgba(128,128,128,0.2));
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
 }
 [${DRAWER_ATTR}] .agy-dc-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border, rgba(128,128,128,0.16));
-  font-size: 11.5px;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm, 12px);
   flex-wrap: wrap;
 }
 [${DRAWER_ATTR}] .agy-dc-msgs {
   flex: 1;
   overflow-y: auto;
-  padding: 12px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 [${DRAWER_ATTR}] .agy-dc-msg {
-  padding: 9px 11px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: var(--nux-radius-md, 12px);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -142,20 +152,20 @@ const CSS = `
 [${DRAWER_ATTR}] .agy-dc-msg[data-role="user"] {
   align-self: flex-end;
   max-width: 86%;
-  background: var(--secondary, rgba(128,128,128,0.2));
+  background: var(--secondary);
 }
 [${DRAWER_ATTR}] .agy-dc-msg[data-role="assistant"] {
   align-self: stretch;
   background: transparent;
-  border: 1px solid var(--border, rgba(128,128,128,0.2));
+  border: 1px solid var(--border);
 }
 [${DRAWER_ATTR}] .agy-dc-code {
   margin: 6px 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--sidebar-muted, rgba(128,128,128,0.14));
+  background: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--text-sm, 12px);
   overflow-x: auto;
   white-space: pre;
 }
@@ -167,34 +177,38 @@ const CSS = `
 }
 [${DRAWER_ATTR}] .agy-dc-step {
   font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--secondary, rgba(128,128,128,0.16));
-  color: var(--muted-foreground, #8a8f98);
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  border: 1px solid var(--border);
 }
 [${DRAWER_ATTR}] .agy-dc-foot {
   display: flex;
-  gap: 6px;
-  padding: 10px 12px;
-  border-top: 1px solid var(--border, rgba(128,128,128,0.2));
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
 }
 [${DRAWER_ATTR}] textarea {
   flex: 1;
   min-height: 38px;
   max-height: 120px;
   resize: vertical;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border, rgba(128,128,128,0.3));
-  background: var(--sidebar-muted, rgba(128,128,128,0.12));
-  color: inherit;
+  padding: 8px 12px;
+  border-radius: var(--nux-radius-md, 12px);
+  border: 1px solid var(--border);
+  background: var(--muted);
+  color: var(--foreground);
   font: inherit;
+  font-size: var(--text-sm, 12px);
   outline: none;
 }
 `;
 
-const POPOVER_CLS = 'agy-overlay surface-glass bg-card text-foreground rounded-[10px] border border-border shadow-md outline-none no-focus-ring p-2 flex flex-col gap-2';
-const BTN_CLS = 'agy-button agy-button-sm inline-flex items-center justify-center rounded-md px-2.5 h-7 text-xs font-medium bg-secondary text-secondary-foreground hover:text-foreground cursor-pointer border-none';
+const POPOVER_CLS = 'agy-overlay surface-glass bg-card text-foreground border border-border shadow-md outline-none no-focus-ring p-2.5 flex flex-col gap-2';
+const BTN_CLS = 'agy-button agy-button-sm inline-flex items-center justify-center rounded-full px-3 h-7 text-sm leading-none font-medium whitespace-nowrap shrink-0 bg-secondary text-secondary-foreground hover:bg-secondary/80 hover:text-foreground transition-colors cursor-pointer border-none outline-none no-focus-ring';
+const BTN_PRIMARY_CLS = 'agy-button agy-button-sm inline-flex items-center justify-center rounded-full px-3 h-7 text-sm leading-none font-medium whitespace-nowrap shrink-0 bg-primary text-primary-foreground hover:opacity-90 transition-colors cursor-pointer border-none outline-none no-focus-ring';
 
 function keyIcon(size = 13) {
   return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true' },
@@ -374,25 +388,25 @@ export const externalModelFeature = {
       const searchInput = el('input', {
         type: 'text',
         value: searchQuery,
-        placeholder: 'Tìm model API ngoài…',
-        class: 'w-full h-7 px-2 rounded-md bg-sidebar-muted border border-border text-xs text-foreground outline-none',
+        placeholder: tr(lang, 'Tìm model API ngoài…', 'Search external models…'),
+        class: 'agy-field w-full h-8 px-3 rounded-full bg-muted border border-border text-sm text-foreground placeholder:text-muted-foreground outline-none',
         oninput: (ev) => { searchQuery = ev.target.value ?? ''; renderPopover(); },
       });
 
-      const listBox = el('div', { class: 'agy-ext-models' });
+      const listBox = el('div', { class: 'agy-ext-models', 'data-native-scrollbar': '' });
       const q = searchQuery.trim().toLowerCase();
       let count = 0;
       for (const p of providers) {
         const ms = (p.models || []).filter((m) => !q || m.toLowerCase().includes(q) || p.name.toLowerCase().includes(q));
         if (!ms.length) continue;
-        listBox.append(el('div', { class: 'text-[11px] font-medium text-muted-foreground px-1.5 pt-1' }, `${p.name} (${p.protocol})`));
+        listBox.append(el('div', { class: 'text-sm font-medium text-muted-foreground px-2 pt-1' }, `${p.name} (${p.protocol})`));
         for (const m of ms) {
           count++;
           const ref = `${p.id}::${m}`;
           const selected = ref === currentRef;
           listBox.append(el('button', {
             type: 'button',
-            class: 'w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left text-xs cursor-pointer hover:bg-secondary border-none bg-transparent text-foreground',
+            class: 'agy-overlay-item w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left text-sm cursor-pointer hover:bg-secondary border-none bg-transparent text-foreground transition-colors',
             'data-agy-lite-ext-model': ref,
             onclick: async () => {
               const nextPatch = { externalDefaultModel: ref };
@@ -406,17 +420,19 @@ export const externalModelFeature = {
         }
       }
       if (!count) {
-        listBox.append(el('div', { class: 'text-xs text-muted-foreground px-1.5 py-2' },
-          providers.length ? 'Không có model phù hợp.' : 'Chưa gắn API key nào. Bấm "Quản lý API Key…" bên dưới.'));
+        listBox.append(el('div', { class: 'text-sm text-muted-foreground px-1.5 py-2' },
+          providers.length
+            ? tr(lang, 'Không có model phù hợp.', 'No matching models.')
+            : tr(lang, 'Chưa gắn API key nào. Bấm "Quản lý API Key…" bên dưới.', 'No API keys added yet. Click "Manage API Keys…" below.')));
       }
 
-      const footer = el('div', { class: 'flex items-center justify-between gap-1.5 pt-1 border-t border-border' },
+      const footer = el('div', { class: 'flex items-center justify-between gap-2 pt-2 border-t border-border' },
         el('button', {
           type: 'button',
           class: BTN_CLS,
           'data-agy-lite-open-direct-chat': true,
           onclick: () => { closePopover(); openDrawer(); },
-        }, 'Mở Chat trực tiếp'),
+        }, tr(lang, 'Mở Chat trực tiếp', 'Open Direct Chat')),
         el('button', {
           type: 'button',
           class: BTN_CLS,
@@ -428,12 +444,12 @@ export const externalModelFeature = {
               if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:open-panel', { detail: { page: 'providers' } }));
             } catch { /* ignore */ }
           },
-        }, 'Quản lý API Key…'));
+        }, tr(lang, 'Quản lý API Key…', 'Manage API Keys…')));
 
       popoverEl.append(
-        el('div', { class: 'text-xs font-medium px-0.5' }, 'Model API Key ngoài'),
+        el('div', { class: 'text-sm font-medium text-foreground px-0.5' }, tr(lang, 'Model API Key ngoài', 'External API Models')),
         modesBar,
-        el('div', { class: 'text-[11px] text-muted-foreground px-0.5' }, modeHint),
+        el('div', { class: 'text-sm text-muted-foreground px-0.5' }, modeHint),
         searchInput,
         listBox,
         footer,
@@ -442,7 +458,8 @@ export const externalModelFeature = {
 
     function openPopover() {
       closePopover();
-      const pop = el('div', { class: POPOVER_CLS, [POPOVER_ATTR]: '', role: 'dialog', 'aria-label': 'Chọn model API ngoài' });
+      const lang = L();
+      const pop = el('div', { class: POPOVER_CLS, [POPOVER_ATTR]: '', role: 'dialog', 'aria-label': tr(lang, 'Chọn model API ngoài', 'Select external API model') });
       const rect = pillEl.getBoundingClientRect?.() ?? { left: 20, top: 400, bottom: 426 };
       const vw = globalThis.innerWidth || 1280;
       const vh = globalThis.innerHeight || 800;
@@ -526,28 +543,29 @@ export const externalModelFeature = {
     function renderDrawer() {
       if (!drawerEl) return;
       drawerEl.textContent = '';
+      const lang = L();
       const running = sessionData?.status === 'running';
       const ref = settings.externalDefaultModel || '';
-      const modelLabel = shortModelName(ref) || 'Chưa chọn model';
+      const modelLabel = shortModelName(ref) || tr(lang, 'Chưa chọn model', 'No model selected');
       const effCwd = customCwd || activeWorkspaceFromStore(ctx.caps?.store);
 
       const header = el('div', { class: 'agy-dc-hdr' },
         el('div', { class: 'flex items-center gap-2 min-w-0' },
           keyIcon(15),
-          el('span', { class: 'font-medium truncate' }, `Chat API trực tiếp · ${modelLabel}`),
-          el('span', { class: 'text-[11px] px-1.5 py-0.5 rounded bg-secondary text-muted-foreground shrink-0' }, '0 quota Agy')),
+          el('span', { class: 'font-medium truncate' }, `${tr(lang, 'Chat API trực tiếp', 'Direct API Chat')} · ${modelLabel}`),
+          el('span', { class: 'text-[10px] font-semibold leading-none px-1.5 py-0.5 rounded-full bg-secondary text-secondary-foreground border border-border shrink-0' }, '0 quota Agy')),
         el('div', { class: 'flex items-center gap-1.5 shrink-0' },
           el('button', {
             type: 'button', class: BTN_CLS, 'data-agy-lite-dc-new': true,
             onclick: () => { stopPolling(); currentSessionId = ''; sessionData = null; renderDrawer(); },
-          }, 'Phiên mới'),
-          el('button', { type: 'button', class: BTN_CLS, 'data-agy-lite-dc-close': true, onclick: closeDrawer }, 'Đóng')));
+          }, tr(lang, 'Phiên mới', 'New chat')),
+          el('button', { type: 'button', class: BTN_CLS, 'data-agy-lite-dc-close': true, onclick: closeDrawer }, tr(lang, 'Đóng', 'Close'))));
 
       const cwdInput = el('input', {
         type: 'text',
         value: effCwd,
-        placeholder: 'Thư mục workspace (cwd)…',
-        class: 'flex-1 min-w-[140px] h-6 px-2 rounded bg-sidebar-muted border border-border text-[11px] text-foreground outline-none',
+        placeholder: tr(lang, 'Thư mục workspace (cwd)…', 'Workspace directory (cwd)…'),
+        class: 'agy-field flex-1 min-w-[140px] h-7 px-3 rounded-full bg-muted border border-border text-sm text-foreground placeholder:text-muted-foreground outline-none',
         oninput: (ev) => { customCwd = ev.target.value ?? ''; },
       });
       const subBar = el('div', { class: 'agy-dc-bar' },
@@ -556,20 +574,25 @@ export const externalModelFeature = {
           class: BTN_CLS,
           'data-agy-lite-dc-tools-toggle': true,
           onclick: () => { useAgentTools = !useAgentTools; renderDrawer(); },
-        }, useAgentTools ? `Công cụ: Bật (${settings.externalPermission || 'workspace-write'})` : 'Chế độ: Chat thuần'),
+        }, useAgentTools
+          ? `${tr(lang, 'Công cụ: Bật', 'Tools: On')} (${settings.externalPermission || 'workspace-write'})`
+          : tr(lang, 'Chế độ: Chat thuần', 'Mode: Chat only')),
         cwdInput);
 
-      const msgsBox = el('div', { class: 'agy-dc-msgs' });
+      const msgsBox = el('div', { class: 'agy-dc-msgs', 'data-native-scrollbar': '' });
       const msgs = (sessionData?.messages || []).filter((m) => m.role === 'user' || (m.role === 'assistant' && (m.content || m.reasoning)));
       if (!msgs.length && !running) {
-        msgsBox.append(el('div', { class: 'text-xs text-muted-foreground' },
-          'Nhập tin nhắn bên dưới hoặc gửi trực tiếp từ khung chat Antigravity khi đang chọn chế độ "Trực tiếp".'));
+        msgsBox.append(el('div', { class: 'text-sm text-muted-foreground' }, tr(
+          lang,
+          'Nhập tin nhắn bên dưới hoặc gửi trực tiếp từ khung chat Antigravity khi đang chọn chế độ "Trực tiếp".',
+          'Type below or send directly from the Antigravity composer while in "Direct" mode.',
+        )));
       }
       for (const m of msgs) {
         const bubble = el('div', { class: 'agy-dc-msg', 'data-role': m.role });
         if (m.role === 'assistant' && m.reasoning) {
-          bubble.append(el('details', { class: 'text-xs text-muted-foreground mb-1' },
-            el('summary', { class: 'cursor-pointer' }, 'Suy luận'),
+          bubble.append(el('details', { class: 'text-sm text-muted-foreground mb-1' },
+            el('summary', { class: 'cursor-pointer' }, tr(lang, 'Suy luận', 'Reasoning')),
             el('div', { class: 'pt-1' }, m.reasoning)));
         }
         bubble.append(m.role === 'assistant' ? renderSafeMarkdown(m.content) : document.createTextNode(String(m.content || '')));
@@ -580,21 +603,21 @@ export const externalModelFeature = {
           sessionData.steps.slice(-12).map((st) => el('span', { class: 'agy-dc-step' }, `${st.ok ? '✓' : '✗'} ${st.tool}${st.summary ? `: ${st.summary}` : ''}`))));
       }
       if (sessionData?.touchedFiles?.length) {
-        msgsBox.append(el('div', { class: 'text-xs text-muted-foreground' }, `File đã sửa: ${sessionData.touchedFiles.join(', ')}`));
+        msgsBox.append(el('div', { class: 'text-sm text-muted-foreground' }, `${tr(lang, 'File đã sửa', 'Touched files')}: ${sessionData.touchedFiles.join(', ')}`));
       }
       if (running) {
-        msgsBox.append(el('div', { class: 'text-xs text-muted-foreground', 'data-agy-lite-dc-running': true }, 'Đang chạy model API ngoài…'));
+        msgsBox.append(el('div', { class: 'text-sm text-muted-foreground', 'data-agy-lite-dc-running': true }, tr(lang, 'Đang chạy model API ngoài…', 'Running external API model…')));
       }
       if (sessionData?.error) {
-        msgsBox.append(el('div', { class: 'text-xs', style: 'color: var(--destructive, #e5534b)' }, `Lỗi: ${sessionData.error}`));
+        msgsBox.append(el('div', { class: 'text-sm', style: 'color: var(--destructive, #e5534b)' }, `${tr(lang, 'Lỗi', 'Error')}: ${sessionData.error}`));
       }
       if (sessionData?.usage?.total) {
-        msgsBox.append(el('div', { class: 'text-[11px] text-muted-foreground' },
-          `Token: in ${sessionData.usage.input} · out ${sessionData.usage.output} · tổng ${sessionData.usage.total}`));
+        msgsBox.append(el('div', { class: 'text-sm text-muted-foreground' },
+          `Token: in ${sessionData.usage.input} · out ${sessionData.usage.output} · ${tr(lang, 'tổng', 'total')} ${sessionData.usage.total}`));
       }
 
       const ta = el('textarea', {
-        placeholder: 'Hỏi hoặc giao việc cho model API ngoài… (Enter để gửi, Shift+Enter xuống dòng)',
+        placeholder: tr(lang, 'Hỏi hoặc giao việc cho model API ngoài… (Enter để gửi, Shift+Enter xuống dòng)', 'Ask or delegate to your external API model… (Enter to send, Shift+Enter for newline)'),
         'data-agy-lite-dc-input': true,
         oninput: (ev) => { drawerDraft = ev.target.value ?? ''; },
         onkeydown: (ev) => {
@@ -615,11 +638,11 @@ export const externalModelFeature = {
               if (sessionData) sessionData.status = 'cancelled';
               renderDrawer();
             },
-          }, 'Dừng')
+          }, tr(lang, 'Dừng', 'Stop'))
         : el('button', {
-            type: 'button', class: BTN_CLS, 'data-agy-lite-dc-send': true,
+            type: 'button', class: BTN_PRIMARY_CLS, 'data-agy-lite-dc-send': true,
             onclick: () => sendDirectPrompt(drawerDraft),
-          }, 'Gửi');
+          }, tr(lang, 'Gửi', 'Send'));
 
       const footer = el('div', { class: 'agy-dc-foot' }, ta, actionBtn);
       drawerEl.append(header, subBar, msgsBox, footer);
@@ -627,7 +650,7 @@ export const externalModelFeature = {
 
     function openDrawer() {
       if (!drawerEl) {
-        drawerEl = el('aside', { [DRAWER_ATTR]: '', role: 'region', 'aria-label': 'Chat API trực tiếp' });
+        drawerEl = el('aside', { [DRAWER_ATTR]: '', role: 'region', 'aria-label': tr(L(), 'Chat API trực tiếp', 'Direct API Chat') });
         document.body.append(drawerEl);
       }
       renderDrawer();

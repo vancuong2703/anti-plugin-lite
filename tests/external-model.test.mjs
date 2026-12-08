@@ -179,6 +179,23 @@ test('externalModelFeature mounts pill before anchor, switches modes, intercepts
     unmount();
     assert.equal(doc.querySelector('[data-agy-lite-external-pill]'), null);
     assert.equal(doc.querySelector('[data-agy-lite-direct-chat]'), null);
+
+    // English mode renders popover completely in English (no Vietnamese leakage)
+    const unEn = externalModelFeature.mount({
+      settings: { enabled: true, language: 'en', externalModels: true, externalMode: 'native', externalDefaultModel: '' },
+      caps: { store: null },
+      ticker: { subscribe: () => () => {} },
+      rpc: async () => ({ providers: [] }),
+    });
+    doc.querySelector('[data-agy-lite-external-pill]').fire('click');
+    await new Promise((r) => setTimeout(r, 10));
+    const popEn = doc.querySelector('[data-agy-lite-external-popover]');
+    assert.ok(popEn);
+    assert.match(popEn.textContent, /External API Models/);
+    assert.match(popEn.textContent, /Open Direct Chat/);
+    assert.match(popEn.textContent, /Manage API Keys/);
+    assert.equal(/Quản lý|ngoài/.test(popEn.textContent), false);
+    unEn();
   } finally {
     globalThis.document = prevDoc;
     globalThis.getComputedStyle = prevGcs;
