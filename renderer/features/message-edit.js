@@ -1,6 +1,7 @@
 // Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-client.js (beginEdit, submitEdit) & lib/native-ui.js (MessageEdit)
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { providerValues } from '../core/bindings.js';
+import { currentConversationId } from '../core/conversation.js';
 
 const USER_STEP_SEL = '[data-testid="user-input-step"]';
 const USER_ACTIONS_SEL = '[data-testid="user-message-actions"]';
@@ -165,8 +166,12 @@ export const messageEditFeature = {
       if (!edit) return;
       if (activeEdit === edit) activeEdit = null;
       edit.cleanupListeners?.();
+      // The composer's home may be gone (route change re-rendered the chat): never move it into a
+      // detached parent, and do not touch an editor that is no longer ours.
+      const homeAlive = Boolean(edit.homeParent?.isConnected ?? true);
+      if (!homeAlive) restoreDraft = false;
       try {
-        if (edit.homeParent && edit.inputBox) {
+        if (homeAlive && edit.homeParent && edit.inputBox) {
           if (edit.homeNext && edit.homeNext.parentNode === edit.homeParent) {
             edit.homeParent.insertBefore(edit.inputBox, edit.homeNext);
           } else {
@@ -181,6 +186,15 @@ export const messageEditFeature = {
 
     function cancelEdit() {
       if (activeEdit) endInlineEdit(activeEdit, true);
+    }
+
+    const routeNow = () => currentConversationId(globalThis.location?.pathname);
+
+    // Cancel when the conversation changed or the edited step left the DOM (React unmounted it).
+    function checkEditAlive() {
+      const edit = activeEdit;
+      if (!edit) return;
+      if (edit.stepEl?.isConnected === false || routeNow() !== edit.routeId) cancelEdit();
     }
 
     async function submitEdit(edit) {
@@ -289,6 +303,7 @@ export const messageEditFeature = {
       inlineHost.append(inputBox);
 
       const edit = {
+        routeId: routeNow(),
         cascadeId,
         stepIndex,
         stepEl,
@@ -373,11 +388,14 @@ export const messageEditFeature = {
       }
     }
 
-    const unsubTick = ctx.ticker?.subscribe?.(attachButtons);
+    const onTick = () => { checkEditAlive(); attachButtons(); };
+    const unsubTick = ctx.ticker?.subscribe?.(onTick);
+    globalThis.addEventListener?.('popstate', checkEditAlive);
     attachButtons();
 
     return () => {
       cancelEdit();
+      globalThis.removeEventListener?.('popstate', checkEditAlive);
       unsubTick?.();
       clearTimeout(toastTimer);
       toast?.remove?.();
