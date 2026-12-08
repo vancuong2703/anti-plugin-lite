@@ -12,6 +12,10 @@ const FILES = ['plugin.json', 'LICENSE', 'NOTICE', 'sidecars/host/main.mjs', 'si
 
 export async function main(argv, { runner, log = console.log, warn = console.error } = {}) {
   const homeIdx = argv.indexOf('--home');
+  if (homeIdx >= 0 && (!argv[homeIdx + 1] || argv[homeIdx + 1].startsWith('--'))) {
+    warn('Thiếu đường dẫn sau --home');
+    return 2;
+  }
   const paths = agyPaths(homeIdx >= 0 ? { home: argv[homeIdx + 1] } : {});
   const skipShortcuts = argv.includes('--skip-shortcuts');
   const version = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf8')).version;

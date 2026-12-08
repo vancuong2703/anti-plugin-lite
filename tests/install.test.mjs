@@ -288,3 +288,14 @@ test('uninstall warns with the path and keeps the exit code when installDir is l
   assert.match(bad.warns[0], /Antigravity đang chạy/);
   assert.ok(bad.warns[0].includes(bad.installDir));
 });
+
+test('bare --home (no value or flag-like value) exits 2 with a Vietnamese message, no fallback to the real home', async () => {
+  for (const [name, main] of [['install', installMain], ['uninstall', uninstallMain]]) {
+    for (const argv of [['--home'], ['--home', '--skip-shortcuts']]) {
+      const warns = [];
+      const code = await main(argv, { log: () => {}, warn: (m) => warns.push(m) });
+      assert.equal(code, 2, `${name} ${argv.join(' ')}`);
+      assert.deepEqual(warns, ['Thiếu đường dẫn sau --home']);
+    }
+  }
+});

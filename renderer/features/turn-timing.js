@@ -85,10 +85,14 @@ export const turnTimingFeature = {
       if (!state || !Array.isArray(state.turns)) return;
       const toggle = Boolean(ctx.settings?.toolToggle);
       const targets = [];
-      collapsiblesByTurn(document).forEach((trigger, i) => {
+      const groups = collapsiblesByTurn(document);
+      // Align from the END: the newest DOM turn is the newest session turn. A shorter session
+      // (tail-only parse, skipped interrupted prompts) leaves the oldest DOM turns unlabelled.
+      const offset = state.turns.length - groups.length;
+      groups.forEach((trigger, i) => {
         if (!trigger) return;
         const label = findLabel(trigger);
-        const turn = state.turns[i];
+        const turn = i + offset >= 0 ? state.turns[i + offset] : null;
         const text = label ? timingLabel(turn) : null;
         if (text != null) targets.push({ trigger, label, turn, text });
       });

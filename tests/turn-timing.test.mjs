@@ -194,3 +194,27 @@ test('feature: replaced label with no original title ends with no title', () => 
   off();
   assert.equal(t.a2.trig.getAttribute('title'), null);
 });
+
+test('feature: session with fewer turns than the DOM aligns from the end; earliest DOM turns get no label', () => {
+  const t = setup({ toolToggle: false });
+  const off = turnTimingFeature.mount(t.ctx);
+  // DOM has 2 turns, session only 1 (partial / skipped prompt): the single turn is the LAST DOM turn.
+  t.push({ partial: true, turns: [{ index: 0, status: 'complete', durationMs: 45000, completedAtIso: null }] });
+  assert.equal(t.a2.label.textContent, 'Worked for 9s'); // earliest DOM turn: no confident match
+  assert.equal(t.b.label.textContent, '⏱ 45s');
+  off();
+});
+
+test('feature: session with more turns than the DOM aligns the last turns with the DOM', () => {
+  const t = setup({ toolToggle: false });
+  const off = turnTimingFeature.mount(t.ctx);
+  const turns = [
+    { index: 0, status: 'complete', durationMs: 1000, completedAtIso: null },
+    { index: 1, status: 'complete', durationMs: 83000, completedAtIso: null },
+    { index: 2, status: 'complete', durationMs: 45000, completedAtIso: null },
+  ];
+  t.push({ turns });
+  assert.equal(t.a2.label.textContent, '⏱ 1m 23s');
+  assert.equal(t.b.label.textContent, '⏱ 45s');
+  off();
+});

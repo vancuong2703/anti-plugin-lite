@@ -8,6 +8,10 @@ import { revertShortcuts } from '../lib/shortcuts.mjs';
 
 export async function main(argv, { runner, log = console.log, warn = console.error, fsImpl = fs } = {}) {
   const homeIdx = argv.indexOf('--home');
+  if (homeIdx >= 0 && (!argv[homeIdx + 1] || argv[homeIdx + 1].startsWith('--'))) {
+    warn('Thiếu đường dẫn sau --home');
+    return 2;
+  }
   const paths = agyPaths(homeIdx >= 0 ? { home: argv[homeIdx + 1] } : {});
   const skipShortcuts = argv.includes('--skip-shortcuts');
   let code = 0;

@@ -221,3 +221,18 @@ test('stamp changes when transcript grows', t => {
   utimesSync(join(root, 'conversations', 'stamp.db'), future, future);
   assert.notEqual(sessionStamp(root, 'stamp'), withDb);
 });
+
+test('partial flag: false for a full read, true when only the tail is parsed', t => {
+  const small = fixture(t, 'small-full', [{ step_index: 0, type: 'USER_INPUT', content: 'p' }]);
+  assert.equal(parseSession(small.root, 'small-full').partial, false);
+  const { root, logs } = fixture(t, 'big-partial', []);
+  const fd = openSync(join(logs, 'transcript.jsonl'), 'w');
+  const filler = 'x'.repeat(300);
+  let batch = [];
+  for (let i = 0; i < 40000; i++) {
+    batch.push(JSON.stringify({ step_index: i, type: i % 2 ? 'PLANNER_RESPONSE' : 'USER_INPUT', content: `p${i} ${filler}` }) + '\n');
+    if (batch.length === 1000) { writeSync(fd, batch.join('')); batch = []; }
+  }
+  writeSync(fd, batch.join('')); closeSync(fd);
+  assert.equal(parseSession(root, 'big-partial').partial, true);
+});

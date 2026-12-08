@@ -40,7 +40,13 @@ export async function boot() {
   let settings;
   try { settings = await rpc.call('settings.get'); } catch { settings = globalThis.__agyLiteInitialSettings ?? { enabled: false }; }
 
-  const makeCtx = () => ({ rpc, caps, settings, session, ticker, registry, applySettings });
+  // After a window reload the bundle runs before <body> exists: wait for the parser.
+  if (document.readyState === 'loading') {
+    await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
+  }
+  if (disposed) return api;
+
+  const makeCtx =() => ({ rpc, caps, settings, session, ticker, registry, applySettings });
   // Live re-apply after the panel changed settings: features mount/unmount immediately.
   function applySettings(next) {
     settings = next;
