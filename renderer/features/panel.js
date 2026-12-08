@@ -4,7 +4,6 @@ import { SETTINGS_UI } from '../settings-ui.js';
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
 const ENTRY = '[data-agy-lite-entry]';
-const TABS = [['stats', 'Thống kê'], ['import', 'Nhập hội thoại'], ['settings', 'Cài đặt']];
 
 export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
 
@@ -21,25 +20,52 @@ const CSS = `
 [data-agy-lite-entry][data-agy-lite-fallback]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--foreground,inherit);background:transparent;border:0;width:calc(100% - 8px);text-align:left}
 [data-agy-lite-entry][data-agy-lite-fallback]:hover{background:var(--accent,rgba(128,128,128,.18))}
 [data-agy-lite-entry][data-active="true"]{background:var(--sidebar-muted,rgba(128,128,128,.18))}
-[data-agy-lite-panel]{position:fixed;top:0;bottom:0;right:0;left:0;z-index:50;display:flex;flex-direction:column;background:var(--background,#1e1e1e);color:var(--foreground,#ddd);font-size:13px}
-.agy-lite-head{display:flex;align-items:center;gap:8px;padding:12px 20px;border-bottom:1px solid var(--border,rgba(128,128,128,.35));font-size:15px;font-weight:600}
-.agy-lite-head .agy-lite-title{flex:1}
-.agy-lite-close{width:28px;height:28px;border-radius:6px;cursor:pointer;color:inherit;background:transparent;border:0;font-size:18px;line-height:1}
+[data-agy-lite-panel]{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.28);color:var(--foreground,#ddd);font-size:14px}
+.agy-lite-dialog{position:relative;width:min(1020px,94vw);height:min(825px,92vh);border-radius:16px;display:flex;flex-direction:row;overflow:hidden;background:var(--background,#1e1e1e);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.agy-lite-nav{width:200px;flex:none;display:flex;flex-direction:column;gap:2px;padding:16px 12px;overflow:auto;background:var(--muted,rgba(128,128,128,.12));background:color-mix(in srgb,var(--muted,rgba(128,128,128,.2)) 60%,var(--background,#1e1e1e))}
+.agy-lite-search{width:100%;box-sizing:border-box;margin-bottom:8px;padding:6px 12px;border-radius:999px;border:1px solid var(--border,rgba(128,128,128,.35));background:var(--background,#1e1e1e);color:inherit;font-size:13px;outline:none}
+.agy-lite-navgroup{font-size:12px;color:var(--muted-foreground,rgba(128,128,128,.9));padding:12px 10px 4px}
+.agy-lite-navitem{padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+.agy-lite-navitem:hover{background:var(--muted,rgba(128,128,128,.15))}
+.agy-lite-navitem[aria-current="page"]{background:var(--muted,rgba(128,128,128,.2))}
+.agy-lite-content{flex:1;min-width:0;overflow:auto;padding:32px 40px}
+.agy-lite-inner{max-width:640px;margin:0 auto}
+.agy-lite-pagetitle{font-size:20px;font-weight:600}
+.agy-lite-sub{font-size:13px;color:var(--muted-foreground,rgba(128,128,128,.9));margin-top:4px}
+.agy-lite-section{font-size:14px;font-weight:600;margin-top:24px;margin-bottom:8px}
+.agy-lite-card{border:1px solid var(--border,rgba(128,128,128,.35));border-radius:12px}
+.agy-lite-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 16px;border-top:1px solid var(--border,rgba(128,128,128,.35))}
+.agy-lite-row:first-child{border-top:0}
+.agy-lite-row[data-disabled="true"]{opacity:.5}
+.agy-lite-label{font-size:14px}
+.agy-lite-desc{font-size:12px;color:var(--muted-foreground,rgba(128,128,128,.9));margin-top:2px}
+.agy-lite-close{position:absolute;top:16px;right:16px;width:32px;height:32px;border-radius:50%;border:1px solid var(--border,rgba(128,128,128,.35));background:transparent;color:inherit;cursor:pointer;font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center}
 .agy-lite-close:hover{background:var(--muted,rgba(128,128,128,.2))}
-.agy-lite-pagebody{flex:1;min-height:0;display:flex}
-.agy-lite-tabs{width:200px;flex:none;display:flex;flex-direction:column;gap:2px;padding:12px 8px;border-right:1px solid var(--border,rgba(128,128,128,.35))}
-.agy-lite-tab{padding:6px 12px;cursor:pointer;border-radius:6px;opacity:.7}
-.agy-lite-tab:hover{opacity:1}
-.agy-lite-tab[aria-selected="true"]{opacity:1;background:var(--muted,rgba(128,128,128,.2))}
-.agy-lite-scroll{flex:1;min-width:0;overflow:auto;padding:12px 24px}
-.agy-lite-body{max-width:760px}
-.agy-lite-group{font-weight:600;margin:12px 0 4px;opacity:.9}
-.agy-lite-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
-.agy-lite-row[data-disabled="true"]{opacity:.45}
-.agy-lite-desc{font-size:12px;opacity:.65}
-.agy-lite-btn{padding:5px 12px;border-radius:6px;cursor:pointer;color:inherit;background:var(--accent,rgba(128,128,128,.2));border:1px solid var(--border,rgba(128,128,128,.35))}
-.agy-lite-err{color:var(--destructive,#e5534b);margin-top:8px}
+.agy-lite-btn{padding:6px 14px;border-radius:999px;border:0;cursor:pointer;color:inherit;background:var(--muted,rgba(128,128,128,.2));font-size:14px}
+.agy-lite-err{color:var(--destructive,#e5534b);margin-top:12px}
+select[data-agy-lite-setting]{border-radius:999px;background:var(--muted,rgba(128,128,128,.2));color:inherit;border:0;padding:6px 12px;font-size:14px}
+select[data-agy-lite-setting]:disabled,input[type=checkbox][data-agy-lite-setting]:disabled{opacity:.5;cursor:not-allowed}
+input[type=checkbox][data-agy-lite-setting]{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:36px;height:20px;margin:0;border-radius:999px;background:var(--muted,rgba(128,128,128,.3));cursor:pointer;transition:background .15s}
+input[type=checkbox][data-agy-lite-setting]::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+input[type=checkbox][data-agy-lite-setting]:checked{background:var(--primary,#3b82f6)}
+input[type=checkbox][data-agy-lite-setting]:checked::after{transform:translateX(16px)}
 `;
+
+const NAV_GROUPS = [
+  ['Agy Lite', [['general', 'Chung'], ['ui', 'Giao diện'], ['data', 'Dữ liệu'], ['agent', 'Agent'], ['conversation', 'Hội thoại']]],
+  ['Công cụ', [['stats', 'Thống kê'], ['import', 'Nhập hội thoại']]],
+];
+const PAGES = {
+  general: ['Chung', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.'],
+  ui: ['Giao diện', 'Thanh chỉ báo, mục lục, ngôn ngữ, thời lượng lượt và bố cục.', 'Giao diện'],
+  data: ['Dữ liệu', 'Thống kê, tìm kiếm và xuất dữ liệu hội thoại.', 'Dữ liệu'],
+  agent: ['Agent', 'Cách agent làm việc và giới hạn context.', 'Agent'],
+  conversation: ['Hội thoại', 'Phân nhánh, sửa tin nhắn, menu file và nhập hội thoại.', 'Hội thoại'],
+  stats: ['Thống kê', 'Thống kê token theo hội thoại và toàn bộ.'],
+  import: ['Nhập hội thoại', 'Nhập hội thoại từ Claude Code và ChatGPT.'],
+};
+
+const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
 export function createPanelFeature() {
   return {
@@ -51,13 +77,13 @@ export function createPanelFeature() {
       const { rpc, ticker, registry, applySettings } = ctx;
       let settings = ctx.settings;
       let overlay = null;
-      let pageBody = null;
-      let tab = 'settings';
+      let contentEl = null;
+      let navEl = null;
+      let searchEl = null;
+      let page = 'general';
+      let query = '';
       let error = '';
       let onKey = null;
-      let onResize = null;
-      let onNav = null;
-      let navRoot = null;
       let openPath = null;
       const removeStyle = injectStyle('panel', CSS);
 
@@ -85,8 +111,7 @@ export function createPanelFeature() {
       };
 
       const pathname = () => globalThis.location?.pathname ?? null;
-      const inEntry = (t) => { for (let n = t; n; n = n.parentNode) if (n.getAttribute?.('data-agy-lite-entry') != null) return true; return false; };
-
+      
       const attachEntry = () => {
         if (overlay && pathname() !== openPath) close();
         const existing = document.querySelector(ENTRY);
@@ -115,80 +140,112 @@ export function createPanelFeature() {
         render();
       }
 
-      function settingsTab() {
+      function settingRow(s) {
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
-        const rows = [];
-        let group = null;
-        for (const s of SETTINGS_UI) {
-          if (s.group !== group) { group = s.group; rows.push(el('div', { class: 'agy-lite-group' }, group)); }
-          const missing = !known.has(s.key);
-          const dep = s.dependsOn && !settings[s.dependsOn];
-          const off = !on || missing || dep;
-          const ctl = s.kind === 'select'
-            ? el('select', { 'data-agy-lite-setting': s.key, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
-                s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t)))
-            : el('input', { type: 'checkbox', 'data-agy-lite-setting': s.key, checked: !!settings[s.key], disabled: off, onchange: (ev) => change({ [s.key]: ev.target.checked }) });
-          rows.push(el('label', { class: 'agy-lite-row', 'data-disabled': off },
-            el('span', {}, el('div', {}, s.label + (missing ? ' (chưa có)' : '')), s.description && el('div', { class: 'agy-lite-desc' }, s.description)),
-            ctl));
+        const missing = !known.has(s.key);
+        const dep = s.dependsOn && !settings[s.dependsOn];
+        const off = !on || missing || dep;
+        const ctl = s.kind === 'select'
+          ? el('select', { 'data-agy-lite-setting': s.key, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
+              s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t)))
+          : el('input', { type: 'checkbox', 'data-agy-lite-setting': s.key, checked: !!settings[s.key], disabled: off, onchange: (ev) => change({ [s.key]: ev.target.checked }) });
+        return el('label', { class: 'agy-lite-row', 'data-disabled': off },
+          el('span', {}, el('div', { class: 'agy-lite-label' }, s.label + (missing ? ' (chưa có)' : '')), s.description && el('div', { class: 'agy-lite-desc' }, s.description)),
+          ctl);
+      }
+
+      const section = (title, rows) => [el('div', { class: 'agy-lite-section' }, title), el('div', { class: 'agy-lite-card' }, rows)];
+      const textRow = (t) => el('div', { class: 'agy-lite-row' }, el('span', { class: 'agy-lite-desc' }, t));
+
+      function pageBody() {
+        const def = PAGES[page];
+        if (page === 'general') {
+          const on = !!settings.enabled;
+          const version = ctx.version ?? globalThis.__agyLite?.version;
+          const un = registry?.unavailable?.() ?? [];
+          return [
+            ...section('Agy Lite', [el('div', { class: 'agy-lite-row' },
+              el('span', {}, el('div', { class: 'agy-lite-label' }, on ? 'Agy Lite đang bật' : 'Agy Lite đang tắt'),
+                version != null && el('div', { class: 'agy-lite-desc' }, `Phiên bản ${version}`)),
+              el('button', { type: 'button', class: 'agy-lite-btn', 'data-agy-lite-toggle': true, onclick: () => change({ enabled: !on }) }, on ? 'Tắt Agy Lite' : 'Bật Agy Lite'))]),
+            ...section('Không khả dụng', un.length
+              ? un.map((u) => textRow(`${u.id}: thiếu ${u.missing.join(', ')}`))
+              : [textRow('Không có.')]),
+          ];
         }
-        const un = registry?.unavailable?.() ?? [];
-        return [
-          el('div', { class: 'agy-lite-row' },
-            el('span', {}, on ? 'Agy Lite đang bật' : 'Agy Lite đang tắt'),
-            el('button', { class: 'agy-lite-btn', 'data-agy-lite-toggle': true, onclick: () => change({ enabled: !on }) }, on ? 'Tắt Agy Lite' : 'Bật Agy Lite')),
-          ...rows,
-          el('div', { class: 'agy-lite-group' }, 'Không khả dụng'),
-          ...(un.length
-            ? un.map((u) => el('div', { class: 'agy-lite-desc' }, `${u.id}: thiếu ${u.missing.join(', ')}`))
-            : [el('div', { class: 'agy-lite-desc' }, 'Không có.')]),
-          error && el('div', { class: 'agy-lite-err' }, error),
-        ];
+        if (def[2]) return section(def[2], SETTINGS_UI.filter((s) => s.group === def[2]).map(settingRow));
+        return [el('div', { class: 'agy-lite-sub' }, 'Sẽ có ở bản tiếp theo.')];
+      }
+
+      function searchBody() {
+        const q = fold(query.trim());
+        const hits = SETTINGS_UI.filter((s) => fold(s.label).includes(q) || fold(s.description).includes(q));
+        const out = [];
+        let group = null;
+        let rows = [];
+        const flush = () => { if (rows.length) out.push(...section(group, rows)); rows = []; };
+        for (const s of hits) { if (s.group !== group) { flush(); group = s.group; } rows.push(settingRow(s)); }
+        flush();
+        return out.length ? out : [el('div', { class: 'agy-lite-sub' }, 'Không tìm thấy cài đặt nào.')];
+      }
+
+      function renderNav() {
+        if (!navEl) return;
+        for (const n of navItems) {
+          if (n.getAttribute('data-agy-lite-nav') === page) n.setAttribute('aria-current', 'page');
+          else n.removeAttribute('aria-current');
+        }
       }
 
       function render() {
         if (!overlay) return;
-        pageBody.replaceChildren(
-          el('div', { class: 'agy-lite-tabs', role: 'tablist' },
-            TABS.map(([id, label]) => el('div', { class: 'agy-lite-tab', role: 'tab', 'aria-selected': String(id === tab), onclick: () => { tab = id; render(); } }, label))),
-          el('div', { class: 'agy-lite-scroll' },
-            el('div', { class: 'agy-lite-body' }, tab === 'settings' ? settingsTab() : 'Sẽ có ở bản tiếp theo.')));
+        renderNav();
+        const searching = query.trim() !== '';
+        const [title, sub] = searching ? ['Kết quả tìm kiếm', ''] : PAGES[page];
+        contentEl.replaceChildren(el('div', { class: 'agy-lite-inner' },
+          el('div', { class: 'agy-lite-pagetitle' }, title),
+          sub && el('div', { class: 'agy-lite-sub' }, sub),
+          searching ? searchBody() : pageBody(),
+          error && el('div', { class: 'agy-lite-err' }, error)));
       }
 
-      const sidebarRight = () => document.querySelector(SIDEBAR)?.getBoundingClientRect?.().right ?? 0;
+      let navItems = [];
 
       function close() {
         if (onKey) document.removeEventListener('keydown', onKey, true);
-        if (onResize) window.removeEventListener?.('resize', onResize);
-        if (onNav) navRoot.removeEventListener('click', onNav, true);
         onKey = null;
-        onResize = null;
-        onNav = null;
-        navRoot = null;
         overlay?.remove();
         overlay = null;
-        pageBody = null;
+        contentEl = null;
+        navEl = null;
+        searchEl = null;
+        navItems = [];
         syncEntry();
       }
 
       function open() {
         if (overlay) return;
-        pageBody = el('div', { class: 'agy-lite-pagebody' });
-        overlay = el('div', { 'data-agy-lite-panel': true },
-          el('div', { class: 'agy-lite-head' },
-            icon(18),
-            el('span', { class: 'agy-lite-title' }, 'Agy Lite'),
-            el('button', { type: 'button', class: 'agy-lite-close', 'aria-label': 'Đóng', onclick: close }, '×')),
-          pageBody);
-        const place = () => { if (overlay) overlay.style.left = `${sidebarRight()}px`; };
-        place();
-        onResize = place;
-        window.addEventListener?.('resize', onResize);
+        query = '';
+        page = 'general';
+        searchEl = el('input', { type: 'text', class: 'agy-lite-search', placeholder: 'Tìm cài đặt', 'data-agy-lite-search': true,
+          oninput: (ev) => { query = ev.target.value ?? ''; render(); } });
+        navItems = [];
+        navEl = el('div', { class: 'agy-lite-nav' }, searchEl,
+          NAV_GROUPS.flatMap(([g, items]) => [
+            el('div', { class: 'agy-lite-navgroup' }, g),
+            ...items.map(([id, label]) => {
+              const n = el('div', { class: 'agy-lite-navitem', 'data-agy-lite-nav': id,
+                onclick: () => { page = id; query = ''; searchEl.value = ''; render(); } }, label);
+              navItems.push(n);
+              return n;
+            }),
+          ]));
+        contentEl = el('div', { class: 'agy-lite-content' });
+        const dialog = el('div', { class: 'agy-lite-dialog' }, navEl, contentEl,
+          el('button', { type: 'button', class: 'agy-lite-close', 'aria-label': 'Đóng', onclick: close }, '×'));
+        overlay = el('div', { 'data-agy-lite-panel': true, onclick: (ev) => { if (ev.target === overlay) close(); } }, dialog);
         openPath = pathname();
-        navRoot = document.querySelector(SIDEBAR) ?? document;
-        onNav = (ev) => { if (!inEntry(ev.target)) close(); };
-        navRoot.addEventListener('click', onNav, true);
         onKey = (ev) => { if (ev.key === 'Escape') close(); };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);

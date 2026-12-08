@@ -27,6 +27,7 @@ function fakeNode(tag) {
       const i = ref ? this.children.indexOf(ref) : this.children.length;
       this.children.splice(i < 0 ? this.children.length : i, 0, x);
     },
+    removeAttribute(k) { delete this.attrs[k]; },
     remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } },
     getBoundingClientRect() { return this._rect ?? { right: 0 }; },
   };
@@ -158,61 +159,137 @@ test('without a settings button falls back to appending to the sidebar', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('click opens page panel aligned to sidebar edge, click again closes; Esc closes; resize follows', () => {
+const navItems = (panel) => walk(panel).filter((n) => 'data-agy-lite-nav' in n.attrs);
+const navBy = (panel, id) => find(panel, `[data-agy-lite-nav="${id}"]`);
+const rowKeys = (panel) => walk(panel).filter((n) => 'data-agy-lite-setting' in n.attrs).map((n) => n.attrs['data-agy-lite-setting']);
+const byClass = (root, c) => walk(root).find((n) => n.className === c) ?? null;
+const tick = () => new Promise((r) => setImmediate(r));
+
+test('click opens dialog, click again closes; Esc closes', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     const entry = env.settingsBtn.previousSibling;
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
     entry.click();
-    const panel = find(env.body, '[data-agy-lite-panel]');
-    assert.ok(panel);
-    assert.equal(panel.style.left, '260px');
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
     assert.equal(entry.attrs['aria-pressed'], 'true');
     assert.equal(entry.attrs['data-active'], 'true');
-    env.side._rect = { right: 300 };
-    for (const f of env.winListeners.resize) f();
-    assert.equal(panel.style.left, '300px');
     entry.click();
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
     assert.equal(entry.attrs['aria-pressed'], 'false');
-    assert.equal(env.winListeners.resize.length, 0);
     entry.click();
-    assert.ok(find(env.body, '[data-agy-lite-panel]'));
     for (const f of env.docListeners.keydown) f({ key: 'Escape' });
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
     assert.equal(env.docListeners.keydown.length, 0);
   } finally { m.un(); m.restore(); }
 });
 
-test('panel content: tabs, close button, toggle, unavailable list, (chưa có)', async () => {
+test('backdrop click closes; click inside dialog does not', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
-    const text = () => panel.textContent;
-    assert.match(text(), /Agy Lite/);
-    const close = find(panel, '[aria-label="Đóng"]');
-    assert.equal(close.textContent, '×');
-    const tabs = walk(panel).filter((n) => n.attrs.role === 'tab');
-    assert.deepEqual(tabs.map((t) => t.textContent), ['Thống kê', 'Nhập hội thoại', 'Cài đặt']);
-    assert.equal(tabs[2].attrs['aria-selected'], 'true');
-    assert.match(text(), /Agy Lite đang bật/);
-    assert.match(text(), /Tắt Agy Lite/);
-    assert.match(text(), /\(chưa có\)/);
-    assert.match(text(), /Không khả dụng/);
-    assert.match(text(), /x: thiếu y/);
-    tabs[0].click();
-    assert.match(text(), /Sẽ có ở bản tiếp theo\./);
-    const tabs2 = walk(panel).filter((n) => n.attrs.role === 'tab');
-    assert.equal(tabs2[0].attrs['aria-selected'], 'true');
-    tabs2[2].click();
-    find(panel, '[data-agy-lite-toggle]').click();
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(env.last, ['settings.set', { patch: { enabled: false } }]);
-    close.click();
+    const dialog = byClass(panel, 'agy-lite-dialog');
+    assert.ok(dialog);
+    panel.listeners.click[0]({ target: dialog });
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
+    panel.click();
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+  } finally { m.un(); m.restore(); }
+});
+
+test('nav shows 7 items, general selected with toggle and "Không có."', async () => {
+  const env = setup();
+  const m = mountPanel(env, { registry: { registeredKeys: () => ['outline'], unavailable: () => [] }, version: '1.2.3' });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    const items = navItems(panel);
+    assert.deepEqual(items.map((n) => n.attrs['data-agy-lite-nav']), ['general', 'ui', 'data', 'agent', 'conversation', 'stats', 'import']);
+    assert.deepEqual(items.filter((n) => n.attrs['aria-current'] === 'page').map((n) => n.attrs['data-agy-lite-nav']), ['general']);
+    assert.equal(find(panel, '[aria-label="Đóng"]').textContent, '×');
+    assert.ok(find(panel, '[data-agy-lite-search]'));
+    assert.equal(find(panel, '[data-agy-lite-search]').attrs.placeholder, 'Tìm cài đặt');
+    const t = panel.textContent;
+    assert.match(t, /Agy Lite đang bật/);
+    assert.match(t, /Phiên bản 1\.2\.3/);
+    assert.match(t, /Không có\./);
+    assert.equal(find(panel, '[data-agy-lite-toggle]').textContent, 'Tắt Agy Lite');
+    find(panel, '[data-agy-lite-toggle]').click();
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { enabled: false } }]);
+  } finally { m.un(); m.restore(); }
+});
+
+test('general lists unavailable features', () => {
+  const env = setup();
+  const m = mountPanel(env);
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    assert.match(panel.textContent, /Không khả dụng/);
+    assert.match(panel.textContent, /x: thiếu y/);
+  } finally { m.un(); m.restore(); }
+});
+
+test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', () => {
+  const env = setup();
+  const m = mountPanel(env);
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    assert.deepEqual(rowKeys(panel), ['composerBar', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
+    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
+    assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
+    assert.match(panel.textContent, /\(chưa có\)/);
+    navBy(panel, 'stats').click();
+    assert.match(panel.textContent, /Sẽ có ở bản tiếp theo\./);
+    assert.deepEqual(rowKeys(panel), []);
+  } finally { m.un(); m.restore(); }
+});
+
+test('toggling a checkbox calls settings.set and keeps the current page', async () => {
+  const env = setup();
+  const m = mountPanel(env);
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    const box = find(panel, '[data-agy-lite-setting="outline"]');
+    assert.equal('disabled' in box.attrs, false);
+    box.listeners.change[0]({ target: { checked: true } });
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { outline: true } }]);
+    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
+    assert.ok('disabled' in find(panel, '[data-agy-lite-setting="vietnamese"]').attrs);
+  } finally { m.un(); m.restore(); }
+});
+
+test('search ignores diacritics, shows empty state, clears back; input node is kept', () => {
+  const env = setup();
+  const m = mountPanel(env);
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    const input = find(panel, '[data-agy-lite-search]');
+    const type = (v) => { input.value = v; input.listeners.input[0]({ target: input }); };
+    type('tieng viet');
+    assert.equal(find(panel, '[data-agy-lite-search]'), input);
+    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Kết quả tìm kiếm');
+    assert.deepEqual(rowKeys(panel), ['vietnamese']);
+    type('zzzqq');
+    assert.match(panel.textContent, /Không tìm thấy cài đặt nào\./);
+    assert.deepEqual(rowKeys(panel), []);
+    type('');
+    assert.equal(find(panel, '[data-agy-lite-search]'), input);
+    assert.equal(byClass(panel, 'agy-lite-pagetitle').textContent, 'Giao diện');
+    assert.equal(rowKeys(panel).length, 6);
   } finally { m.un(); m.restore(); }
 });
 
@@ -226,36 +303,21 @@ test('unmount removes entry, panel and listeners', () => {
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
     assert.equal(m.subs.size, 0);
     assert.equal(env.docListeners.keydown.length, 0);
-    assert.equal(env.winListeners.resize.length, 0);
   } finally { m.restore(); }
 });
 
-test('sidebar navigation and path changes close the page; entry click still toggles', () => {
+test('path change closes the dialog; entry click still toggles', () => {
   const env = setup();
-  const other = fakeNode('a');
-  env.container.append(other);
   const saved = globalThis.location;
   globalThis.location = { pathname: '/a' };
   const m = mountPanel(env);
   try {
     const entry = env.settingsBtn.previousSibling;
-    const nodeCount = () => env.side.capture?.length ?? 0;
-    entry.click();
-    assert.ok(find(env.body, '[data-agy-lite-panel]'));
-    assert.equal(nodeCount(), 1);
-    entry.click(); // toggles closed once, not close+reopen
-    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
-    assert.equal(nodeCount(), 0);
-    entry.click();
-    other.click();
-    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
-    assert.equal(nodeCount(), 0);
     entry.click();
     for (const f of m.subs) f();
     assert.ok(find(env.body, '[data-agy-lite-panel]'));
     globalThis.location = { pathname: '/b' };
     for (const f of m.subs) f();
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
-    assert.equal(env.winListeners.resize.length, 0);
   } finally { m.un(); m.restore(); globalThis.location = saved; }
 });
