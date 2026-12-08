@@ -98,7 +98,7 @@ export const contextPopoverFeature = {
             const st = stats[s.id];
             const item = node('div', 'flex flex-col px-2 py-1');
             item.append(
-              node('span', 'text-sm', `${st?.shortModel ?? '?'} · ${s.title}`),
+              node('span', 'text-sm', `${st?.shortModel || '?'} · ${s.title}`),
               node('span', 'text-sm text-muted-foreground', subagentSubtitle(st)),
             );
             out.push(item);

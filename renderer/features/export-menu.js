@@ -76,7 +76,7 @@ export const exportMenuFeature = {
     function closeMenu() {
       try {
         const Ev = globalThis.KeyboardEvent;
-        document.dispatchEvent(new Ev('keydown', { key: 'Escape', bubbles: true }));
+        document.dispatchEvent(new Ev('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
       } catch { /* ignore */ }
     }
 
@@ -114,6 +114,8 @@ export const exportMenuFeature = {
         class: ITEM_CLASS,
         tabindex: '-1',
         [MARK]: '',
+        onmouseenter: () => item.setAttribute('data-highlighted', ''),
+        onmouseleave: () => item.removeAttribute?.('data-highlighted'),
         onclick: (e) => {
           e.preventDefault?.();
           e.stopPropagation?.();

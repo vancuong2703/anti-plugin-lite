@@ -117,3 +117,15 @@ test('unmount removes listeners and popover', async () => {
 test('subagentSubtitle omits cost when absent', () => {
   assert.equal(subagentSubtitle({ tokens: { total: 5 }, context: { usedPercent: 10 }, costUsd: null }), 'context 10% · tổng 5');
 });
+
+test('empty shortModel falls back to ?', async () => {
+  const t = setup({
+    rpc: async (m) => (m === 'session.state'
+      ? { totals: { input: 10, output: 20, cacheRead: 0, total: 30 } }
+      : { items: { s1: { shortModel: '', tokens: { total: 50 }, context: null, costUsd: null } } }),
+    summaries: { abc: {}, s1: { summary: 'Sub ẩn model', parentConversationId: 'abc' } },
+  });
+  t.fire('click', { target: t.item });
+  await t.flush();
+  assert.match(t.pop().textContent, /\? · Sub ẩn model/);
+});

@@ -12,6 +12,7 @@ class N {
   setAttribute(n, v) { this.attrs.set(n, String(v)); }
   getAttribute(n) { return this.attrs.has(n) ? this.attrs.get(n) : null; }
   hasAttribute(n) { return this.attrs.has(n); }
+  removeAttribute(n) { this.attrs.delete(n); }
   append(...cs) { for (const c of cs) { if (typeof c === 'string') c = new T(c); c.parentNode?.removeChild?.(c); c.parentNode = this; this.childNodes.push(c); } }
   removeChild(c) { this.childNodes = this.childNodes.filter((x) => x !== c); c.parentNode = null; }
   insertBefore(c, ref) { c.parentNode?.removeChild?.(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); }
@@ -187,4 +188,53 @@ test('toast auto-dismisses after 4s', async (tc) => {
     tc.mock.timers.tick(4000);
     assert.equal(doc.body.querySelector('[data-agy-lite-toast]'), null);
   } finally { t.restore(); }
+});
+
+test('hover sets data-highlighted and Blob download fallback works when showSaveFilePicker is absent', async (tc) => {
+  tc.mock.timers.enable({ apis: ['setTimeout'] });
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  const created = [];
+  const revoked = [];
+  URL.createObjectURL = (blob) => { created.push(blob); return 'blob:agy-test'; };
+  URL.revokeObjectURL = (u) => { revoked.push(u); };
+  const t = setup(); const { doc } = t;
+  let capturedAnchor = null;
+  const origAppend = doc.body.append.bind(doc.body);
+  doc.body.append = (...cs) => {
+    for (const c of cs) if (c?.tag === 'a') capturedAnchor = c;
+    return origAppend(...cs);
+  };
+  try {
+    const un = exportMenuFeature.mount(t.ctx);
+    const A = row(doc, 'aaa', 'Title A');
+    doc.listeners.get('pointerdown')({ target: A.kebab });
+    const m = menu(doc); t.fire([m]);
+    const item = m.querySelector('[data-agy-lite-export]');
+    item.listeners.get('mouseenter')?.();
+    assert.equal(item.hasAttribute('data-highlighted'), true);
+    item.listeners.get('mouseleave')?.();
+    assert.equal(item.hasAttribute('data-highlighted'), false);
+
+    item.click();
+    await t.flush(); await t.flush();
+    assert.equal(doc.events[0].code, 'Escape');
+    assert.equal(doc.events[0].keyCode, 27);
+    assert.equal(doc.events[0].cancelable, true);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].type, 'text/markdown');
+    assert.ok(capturedAnchor);
+    assert.equal(capturedAnchor.getAttribute('href'), 'blob:agy-test');
+    assert.equal(capturedAnchor.getAttribute('download'), 'x.md');
+    assert.equal(capturedAnchor.clicks, 1);
+    assert.equal(capturedAnchor.removed, true);
+    assert.equal(doc.body.querySelector('[data-agy-lite-toast]').textContent, 'Đã lưu x.md');
+    tc.mock.timers.tick(1000);
+    assert.deepEqual(revoked, ['blob:agy-test']);
+    un();
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    t.restore();
+  }
 });
