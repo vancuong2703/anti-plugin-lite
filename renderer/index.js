@@ -1,12 +1,9 @@
 import { createRpcClient } from './core/rpc.js';
-import { resolveCapabilities } from './core/bindings.js';
+import { watchCapabilities } from './core/bindings.js';
 import { createFeatureRegistry } from './core/features.js';
 import { createTicker } from './core/ticker.js';
 import { createSessionWatcher, currentConversationId } from './core/conversation.js';
 import { FEATURES } from './features/index.js';
-
-const TRIGGER = '[data-testid="model-selector-trigger"]';
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function boot() {
   const version = globalThis.__agyLiteVersion;
@@ -43,19 +40,13 @@ export async function boot() {
   let settings;
   try { settings = await rpc.call('settings.get'); } catch { settings = globalThis.__agyLiteInitialSettings ?? { enabled: false }; }
 
-  for (let i = 0; i < 30 && !disposed; i++) {
-    const hasTrigger = !!document.querySelector(TRIGGER);
-    if (hasTrigger) {
-      const r = resolveCapabilities(document);
+  watchCapabilities({
+    isDisposed: () => disposed,
+    onCaps: (r) => {
       caps = r.caps;
-      if (!r.missing.length) break;
-    }
-    await sleep(1000);
-  }
-  if (disposed) return api;
-
-  // registry reads caps lazily via its opts getter.
-  registry.apply(settings, { rpc, caps, settings, session, ticker });
+      registry.apply(settings, { rpc, caps, settings, session, ticker });
+    },
+  });
   return api;
 }
 

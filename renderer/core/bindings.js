@@ -34,3 +34,29 @@ export function resolveCapabilities(doc = globalThis.document) {
   }
   return { caps, missing: names.filter((n) => !caps[n]) };
 }
+
+// Waits for the trigger, resolves caps once and reports immediately via onCaps (never blocks
+// the first apply on missing caps). Keeps re-resolving in the background (bounded), calling
+// onCaps again only when a previously-missing capability appears.
+export async function watchCapabilities({
+  doc = globalThis.document,
+  onCaps,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  isDisposed = () => false,
+  attempts = 30,
+  intervalMs = 1000,
+  resolve = resolveCapabilities,
+}) {
+  let reported = null;
+  for (let i = 0; i < attempts && !isDisposed(); i++) {
+    if (doc?.querySelector?.(TRIGGER)) {
+      const r = resolve(doc);
+      if (!reported || r.missing.length < reported.length) {
+        reported = r.missing;
+        onCaps(r);
+      }
+      if (!r.missing.length) return;
+    }
+    await sleep(intervalMs);
+  }
+}

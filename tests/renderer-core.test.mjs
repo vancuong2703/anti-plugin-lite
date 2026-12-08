@@ -122,3 +122,33 @@ test('resolveCapabilities walks fiber providers', () => {
   assert.deepEqual(r.missing, []);
   assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store']);
 });
+
+test('watchCapabilities: applies on first attempt even when store is permanently missing', async () => {
+  const { watchCapabilities } = await import('../renderer/core/bindings.js');
+  const service = {};
+  const doc = { querySelector: () => ({}) };
+  const resolve = () => ({ caps: { service, store: null }, missing: ['store'] });
+  const opts = { caps: null };
+  const reg2 = createFeatureRegistry(opts);
+  const mounted = [];
+  reg2.register(mk('svc', { requires: ['service'], mount: () => { mounted.push('svc'); return () => {}; } }));
+  reg2.register(mk('st', { requires: ['store'], mount: () => { mounted.push('st'); return () => {}; } }));
+  let sleeps = 0, applies = 0, firstApplySleeps = -1;
+  await watchCapabilities({
+    doc, resolve, attempts: 4, sleep: async () => { sleeps++; },
+    onCaps: (r) => { applies++; if (firstApplySleeps < 0) firstApplySleeps = sleeps; opts.caps = r.caps; reg2.apply(on, {}); },
+  });
+  assert.equal(firstApplySleeps, 0);
+  assert.equal(applies, 1);
+  assert.deepEqual(mounted, ['svc']);
+  assert.deepEqual(reg2.unavailable(), [{ id: 'st', missing: ['store'] }]);
+});
+
+test('watchCapabilities: re-reports when a missing capability appears later', async () => {
+  const { watchCapabilities } = await import('../renderer/core/bindings.js');
+  let n = 0;
+  const resolve = () => (++n < 3 ? { caps: {}, missing: ['store'] } : { caps: {}, missing: [] });
+  const calls = [];
+  await watchCapabilities({ doc: { querySelector: () => ({}) }, resolve, sleep: async () => {}, onCaps: (r) => calls.push(r.missing.length) });
+  assert.deepEqual(calls, [1, 0]);
+});
