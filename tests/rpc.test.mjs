@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRpc } from '../lib/rpc.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
+import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
 
 const mk = () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
@@ -54,6 +55,7 @@ const mkDeps = () => {
     parseFileUri: rec('parseFileUri', { filePath: 'C:\\a.txt' }),
     readLocalFileForAttach: rec('attach', { ok: true, mode: 'mention', kind: 'file' }),
     confirmNative: async () => true,
+    providersStore: createAiProvidersStore(path.join(d, 'data'), { crypto: null }),
   };
   return { calls, settings, appData: d, rpc: createRpc({ settings, appData: d, deps }) };
 };

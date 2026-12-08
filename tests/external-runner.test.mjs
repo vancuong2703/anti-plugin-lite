@@ -30,7 +30,7 @@ test('createExternalRunner executes multi-step read_file -> edit_file loop, foll
   fs.writeFileSync(path.join(workDir, 'hello.txt'), 'hello world', 'utf8');
 
   const providersStore = createAiProvidersStore(dataDir);
-  const { provider } = providersStore.upsert({
+  const { provider } = await providersStore.upsert({
     name: 'TestProvider',
     protocol: 'openai',
     baseUrl: 'http://127.0.0.1:11434/v1',
@@ -98,7 +98,7 @@ test('createExternalRunner executes multi-step read_file -> edit_file loop, foll
 test('createMcpHandler handles initialize, tools/list, tools/call and disabled state', async (t) => {
   const dataDir = mkTmp(t, 'agy-mcp-');
   const providersStore = createAiProvidersStore(dataDir);
-  const { provider } = providersStore.upsert({
+  const { provider } = await providersStore.upsert({
     name: 'Local',
     protocol: 'openai',
     baseUrl: 'http://127.0.0.1:11434/v1',

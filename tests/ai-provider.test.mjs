@@ -238,16 +238,33 @@ test('chatCompletion encodes tools and parses responses for all 4 protocols', as
   assert.deepEqual(gm.usage, { input: 20, output: 10, total: 30 });
 });
 
-test('createAiProvidersStore masks keys in list(), preserves key on edit, and persists atomically', (t) => {
+// Fake DPAPI: reversible, but the ciphertext never contains the plaintext.
+function fakeCrypto() {
+  const calls = { protect: 0, unprotect: 0 };
+  const enc = (p) => Buffer.from(`ENC:${Buffer.from(p, 'utf8').toString('hex')}`).toString('base64');
+  const dec = (c) => {
+    const s = Buffer.from(c, 'base64').toString('utf8');
+    return s.startsWith('ENC:') ? Buffer.from(s.slice(4), 'hex').toString('utf8') : '';
+  };
+  return {
+    calls,
+    protect: async (list) => { calls.protect++; return list.map(enc); },
+    unprotect: async (list) => { calls.unprotect++; return list.map(dec); },
+  };
+}
+
+test('createAiProvidersStore masks keys in list(), preserves key on edit, and persists atomically', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   assert.deepEqual(parseModelRef('p1::gpt-4o'), { providerId: 'p1', model: 'gpt-4o' });
   assert.equal(formatModelRef('p1', 'gpt-4o'), 'p1::gpt-4o');
-  assert.equal(maskApiKey('sk-1234567890abcd'), 'sk-1…abcd');
+  assert.equal(maskApiKey('sk-1234567890abcd'), '••••abcd');
+  assert.equal(maskApiKey('sk-12345'), '••••');
 
-  const store = createAiProvidersStore(dir);
-  const created = store.upsert({
+  const crypto = fakeCrypto();
+  const store = createAiProvidersStore(dir, { crypto });
+  const created = await store.upsert({
     name: 'OpenRouter',
     protocol: 'openai',
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -257,11 +274,11 @@ test('createAiProvidersStore masks keys in list(), preserves key on edit, and pe
   assert.equal(created.ok, true);
   assert.equal(created.provider.apiKey, undefined);
   assert.equal(created.provider.hasApiKey, true);
-  assert.equal(created.provider.apiKeyPreview, 'sk-o…9999');
+  assert.equal(created.provider.apiKeyPreview, '••••9999');
   assert.deepEqual(created.provider.models, ['anthropic/claude-sonnet-4', 'deepseek/deepseek-chat']);
 
   // Edit without passing apiKey keeps existing secret
-  const updated = store.upsert({
+  const updated = await store.upsert({
     id: created.provider.id,
     name: 'OpenRouter Pro',
     protocol: 'openai',
@@ -270,15 +287,76 @@ test('createAiProvidersStore masks keys in list(), preserves key on edit, and pe
     models: ['anthropic/claude-sonnet-4'],
   });
   assert.equal(updated.ok, true);
-  assert.equal(store.getRaw(created.provider.id).apiKey, 'sk-or-v1-secret9999');
+  assert.equal((await store.getRaw(created.provider.id)).apiKey, 'sk-or-v1-secret9999');
 
   // resolveTarget returns raw provider
-  const resolved = store.resolveTarget(`${created.provider.id}::anthropic/claude-sonnet-4`);
+  const resolved = await store.resolveTarget(`${created.provider.id}::anthropic/claude-sonnet-4`);
   assert.equal(resolved.ok, true);
   assert.equal(resolved.provider.apiKey, 'sk-or-v1-secret9999');
 
   // Remove
-  assert.deepEqual(store.remove(created.provider.id), { ok: true, removed: true });
+  assert.deepEqual(await store.remove(created.provider.id), { ok: true, removed: true });
   assert.deepEqual(store.list(), []);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('API keys are encrypted at rest, decrypted once, and plaintext files are migrated (I2)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'ai-providers.json');
+
+  // An old plaintext file.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'p1', name: 'Old', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-plain-old-key-1234', models: [] },
+    { id: 'p2', name: 'Local', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', models: [] },
+  ] }));
+  const crypto = fakeCrypto();
+  const store = createAiProvidersStore(dir, { crypto });
+  assert.equal(store.list()[0].apiKeyPreview, '••••1234');
+  assert.equal((await store.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  let disk = fs.readFileSync(file, 'utf8');
+  assert.ok(!disk.includes('sk-plain-old-key-1234'), 'migrated file has no plaintext key');
+  assert.ok(!fs.readFileSync(`${file}.bak`, 'utf8').includes('sk-plain-old-key-1234'), 'backup has no plaintext key');
+  const rec = JSON.parse(disk).providers.find((p) => p.id === 'p1');
+  assert.equal(rec.enc, 'dpapi');
+  assert.equal(rec.keyHint, '1234');
+  assert.equal(JSON.parse(disk).providers.find((p) => p.id === 'p2').enc, undefined);
+
+  // New keys are stored encrypted.
+  const r = await store.upsert({ name: 'New', protocol: 'anthropic', apiKey: 'sk-ant-brand-new-5678' });
+  assert.equal(r.ok, true);
+  disk = fs.readFileSync(file, 'utf8');
+  assert.ok(!disk.includes('sk-ant-brand-new-5678'));
+
+  // A fresh process decrypts once and then uses the in-memory cache.
+  const crypto2 = fakeCrypto();
+  const store2 = createAiProvidersStore(dir, { crypto: crypto2 });
+  assert.equal((await store2.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  assert.equal((await store2.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  assert.equal((await store2.getRaw(r.provider.id)).apiKey, 'sk-ant-brand-new-5678');
+  assert.equal(crypto2.calls.protect, 0);
+  assert.equal(crypto2.calls.unprotect, 2);
+  assert.equal(store2.list().find((p) => p.id === r.provider.id).apiKeyPreview, '••••5678');
+
+  // Undecryptable ciphertext reads as "no key" and is not retried on every call.
+  const broken = { calls: { unprotect: 0 }, protect: async (l) => l.map(() => 'QUJD'), unprotect: async (l) => { broken.calls.unprotect++; return l.map(() => ''); } };
+  const store3 = createAiProvidersStore(dir, { crypto: broken });
+  assert.equal((await store3.getRaw('p1')).apiKey, '');
+  await store3.getRaw('p1');
+  assert.equal(broken.calls.unprotect, 1);
+
+  // Encryption failure refuses to save instead of writing plaintext.
+  const failing = createAiProvidersStore(dir, { crypto: { protect: async () => { throw new Error('x'); }, unprotect: async (l) => l } });
+  const f = await failing.upsert({ name: 'F', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-should-not-land' });
+  assert.equal(f.code, 'key-encrypt-failed');
+  assert.ok(!fs.readFileSync(file, 'utf8').includes('sk-should-not-land'));
+});
+
+test('a corrupt providers file is kept aside, not overwritten (M3)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'ai-providers.json'), '{broken');
+  const store = createAiProvidersStore(dir, { crypto: null });
+  assert.deepEqual(store.list(), []);
+  assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('ai-providers.json.corrupt-')).length, 1);
 });

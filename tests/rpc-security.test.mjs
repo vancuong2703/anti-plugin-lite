@@ -19,7 +19,7 @@ function setup(t, { answer = true, workspace = null, extraDeps = {} } = {}) {
   const settings = createSettingsStore(dir);
   const prompts = [];
   const runs = [];
-  const providersStore = createAiProvidersStore(path.join(dir, 'data'));
+  const providersStore = createAiProvidersStore(path.join(dir, 'data'), { crypto: null });
   const externalRunner = {
     getSession: () => ({ ok: false }),
     runSession: async (args) => { runs.push(args); return { ok: true, sessionId: 'ext_1', status: 'running' }; },
