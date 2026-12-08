@@ -59,7 +59,7 @@ function setup({ rpc, store, picker } = {}) {
   const calls = [];
   const rpcImpl = rpc ?? (async (m, p) => ({ filename: 'x.md', markdown: '# x', turnCount: 1 }));
   const ctx = { rpc: { call: async (m, p) => { calls.push([m, p]); return rpcImpl(m, p); } }, caps: { store }, settings: {} };
-  const restore = () => { for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
+  const restore = () => { while (pendingUnmounts.length) { try { pendingUnmounts.pop()(); } catch { /* already unmounted */ } } for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } };
   const flush = () => new Promise((r) => setImmediate(r));
   return { doc, ctx, calls, restore, flush, fire: (nodes) => { for (const o of observers) if (o.on) o.cb([{ addedNodes: nodes }]); } };
 }
@@ -84,6 +84,10 @@ function menu(doc, { split = true } = {}) {
 }
 
 const { exportMenuFeature } = await import('../renderer/features/export-menu.js');
+const pendingUnmounts = [];
+const realMount = exportMenuFeature.mount.bind(exportMenuFeature);
+exportMenuFeature.mount = (ctx) => { const un = realMount(ctx); pendingUnmounts.push(un); return un; };
+
 
 test('feature metadata', () => {
   assert.equal(exportMenuFeature.id, 'export-menu');
@@ -149,7 +153,7 @@ test('save via picker, abort silent, errors toast', async () => {
     exportMenuFeature.mount(t.ctx);
     const A = row(doc, 'aaa', 'T'); doc.listeners.get('pointerdown')({ target: A.kebab });
     const m = menu(doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click(); await t.flush(); await t.flush();
-    assert.equal(written[0].suggestedName, 'x.md');
+    assert.equal(written[0].suggestedName, 'T.md');
     assert.deepEqual(written[0].types[0].accept, { 'text/markdown': ['.md'] });
     assert.deepEqual(written.slice(1), ['# x', 'closed']);
     const toast = doc.body.querySelector('[data-agy-lite-toast]');
@@ -237,4 +241,51 @@ test('hover sets data-highlighted and Blob download fallback works when showSave
     URL.revokeObjectURL = origRevoke;
     t.restore();
   }
+});
+
+test('E4: picker opens synchronously in click, before the RPC resolves', async () => {
+  const order = [];
+  let resolveRpc;
+  const rpc = () => new Promise((r) => { order.push('rpc'); resolveRpc = r; });
+  const picker = async () => { order.push('picker'); return { createWritable: async () => ({ write: async () => {}, close: async () => {} }) }; };
+  const t = setup({ picker, rpc }); const { doc } = t;
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(doc, 'aaa', 'T'); doc.listeners.get('pointerdown')({ target: A.kebab });
+    const m = menu(doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click();
+    assert.deepEqual(order, ['picker', 'rpc']);
+    assert.deepEqual(t.calls[0][1], { id: 'aaa', title: 'T' });
+    resolveRpc({ filename: 'x.md', markdown: '# x' });
+    await t.flush(); await t.flush();
+    assert.equal(doc.body.querySelector('[data-agy-lite-toast]').textContent, 'Đã lưu x.md');
+  } finally { t.restore(); }
+});
+
+test('E4: SecurityError from picker falls back to Blob download', async () => {
+  const origCreate = URL.createObjectURL; const created = [];
+  URL.createObjectURL = (b) => { created.push(b); return 'blob:x'; };
+  const picker = async () => { throw Object.assign(new Error('gesture'), { name: 'SecurityError' }); };
+  const t = setup({ picker }); const { doc } = t;
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(doc, 'aaa', 'T'); doc.listeners.get('pointerdown')({ target: A.kebab });
+    const m = menu(doc); t.fire([m]); m.querySelector('[data-agy-lite-export]').click();
+    await t.flush(); await t.flush();
+    assert.equal(created.length, 1);
+    assert.equal(doc.body.querySelector('[data-agy-lite-toast]').textContent, 'Đã lưu x.md');
+  } finally { URL.createObjectURL = origCreate; t.restore(); }
+});
+
+test('M1: menu acts on the row whose trigger controls it, not the last pointer row', async () => {
+  const t = setup(); const { doc } = t;
+  try {
+    exportMenuFeature.mount(t.ctx);
+    const A = row(doc, 'aaa', 'A'); const B = row(doc, 'bbb', 'B');
+    doc.listeners.get('pointerdown')({ target: A.kebab }); // stale
+    B.kebab.setAttribute('aria-controls', 'menu-1');
+    const m = menu(doc); m.setAttribute('id', 'menu-1'); t.fire([m]);
+    m.querySelector('[data-agy-lite-export]').click();
+    await t.flush();
+    assert.equal(t.calls[0][1].id, 'bbb');
+  } finally { t.restore(); }
 });

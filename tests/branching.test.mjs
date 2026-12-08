@@ -181,3 +181,50 @@ test('branchingFeature injects menu item before split, response footer button, a
     globalThis.location = saved.location;
   }
 });
+
+test('E6: per-turn button with unresolved step index toasts and does not fork', async () => {
+  class N {
+    constructor(tag) { this.nodeType = 1; this.tag = tag; this.attrs = new Map(); this.childNodes = []; this.parentNode = null; this.listeners = new Map(); }
+    get parentElement() { return this.parentNode; }
+    get textContent() { return this.childNodes.map((c) => c.textContent ?? '').join(''); }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    append(...cs) { for (const c of cs) { const n = typeof c === 'string' ? { nodeType: 3, textContent: c } : c; n.parentNode = this; this.childNodes.push(n); } }
+    remove() { if (this.parentNode) { this.parentNode.childNodes = this.parentNode.childNodes.filter((x) => x !== this); this.parentNode = null; } }
+    addEventListener(n, f) { this.listeners.set(n, f); }
+    removeEventListener(n) { this.listeners.delete(n); }
+    click() { this.listeners.get('click')?.({ preventDefault() {}, stopPropagation() {} }); }
+    all() { return this.childNodes.flatMap((c) => (c.nodeType === 1 ? [c, ...c.all()] : [])); }
+    matches(sel) { return sel.split(',').some((p) => { const a = [...p.trim().matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)]; if (!a.length) return this.tag === p.trim(); return a.every(([, k, v]) => (v === undefined ? this.hasAttribute(k) : this.getAttribute(k) === v)); }); }
+    querySelectorAll(sel) { return this.all().filter((e) => e.matches(sel)); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+    closest(sel) { for (let e = this; e; e = e.parentNode) if (e.matches?.(sel)) return e; return null; }
+  }
+  const doc = new N('#doc'); doc.body = new N('body');
+  doc.createElement = (t) => new N(t); doc.createElementNS = (_n, t) => new N(t);
+  doc.createTextNode = (t) => ({ nodeType: 3, textContent: String(t) });
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  const wrap = new N('div'); const resp = new N('div'); resp.setAttribute('data-testid', 'agent-response');
+  const actions = new N('div'); const copy = new N('button'); copy.setAttribute('aria-label', 'Sao chép');
+  actions.append(copy); wrap.append(resp, actions); doc.body.append(wrap);
+  const saved = { document: globalThis.document, MO: globalThis.MutationObserver, location: globalThis.location };
+  globalThis.document = doc;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.location = { pathname: '/c/convA' };
+  const forks = [];
+  try {
+    const un = branchingFeature.mount({
+      ticker: { subscribe: () => () => {} },
+      caps: { service: { forkConversation: async (p) => { forks.push(p); return { newCascadeId: 'x' }; } }, store: null },
+    });
+    actions.querySelector('[data-agy-lite-branch-turn]').click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(forks.length, 0);
+    assert.equal(doc.body.querySelector('[data-agy-lite-branch-toast]').textContent, 'Không xác định được lượt để phân nhánh.');
+    un();
+  } finally {
+    globalThis.document = saved.document; globalThis.MutationObserver = saved.MO; globalThis.location = saved.location;
+  }
+});

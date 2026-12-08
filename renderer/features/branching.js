@@ -2,6 +2,7 @@
 import { el, svgEl } from '../core/dom.js';
 import { currentConversationId } from '../core/conversation.js';
 import { navigateToConversation } from '../core/navigate.js';
+import { subscribeMenus, rowForMenu } from '../core/menu-observer.js';
 
 const ROW_SEL = '[data-testid="conversation-row-sidebar"]';
 const MENU_SEL = '[role="menu"]';
@@ -238,9 +239,11 @@ export const branchingFeature = {
 
     function injectMenu(menu) {
       if (!menu.querySelector?.(RENAME_SEL) || menu.querySelector?.(`[${MENU_MARK}]`)) return;
-      const id = lastId;
+      const anchor = rowForMenu(menu);
+      const anchorId = anchor?.getAttribute?.('data-cascade-id');
+      const id = anchorId || lastId;
       if (!id) return;
-      const rowRef = lastRow;
+      const rowRef = anchorId ? anchor : lastRow;
       const item = el('div', {
         role: 'menuitem',
         class: ITEM_CLASS,
@@ -266,12 +269,6 @@ export const branchingFeature = {
       else menu.append(item);
     }
 
-    function scanMenu(node) {
-      if (node?.nodeType !== 1) return;
-      if (node.matches?.(MENU_SEL)) { injectMenu(node); return; }
-      for (const m of node.querySelectorAll?.(MENU_SEL) ?? []) injectMenu(m);
-    }
-
     function attachResponseButtons() {
       const cid = currentConversationId(globalThis.location?.pathname);
       if (!cid) return;
@@ -290,6 +287,7 @@ export const branchingFeature = {
             e?.preventDefault?.();
             e?.stopPropagation?.();
             const stepIdx = readStepIndexFromFiber(resp, HU);
+            if (stepIdx < 0) { showToast('Không xác định được lượt để phân nhánh.'); return; }
             branchAndNavigate(cid, stepIdx);
           },
         }, forkIcon(14));
@@ -297,13 +295,7 @@ export const branchingFeature = {
       }
     }
 
-    let observer = null;
-    if (typeof MutationObserver === 'function' && document.body) {
-      observer = new MutationObserver((records) => {
-        for (const r of records) for (const n of r.addedNodes ?? []) scanMenu(n);
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
+    const unsubMenus = subscribeMenus(injectMenu);
 
     document.addEventListener?.('pointerdown', onPointer, true);
     document.addEventListener?.('contextmenu', onPointer, true);
@@ -313,7 +305,7 @@ export const branchingFeature = {
     return () => {
       document.removeEventListener?.('pointerdown', onPointer, true);
       document.removeEventListener?.('contextmenu', onPointer, true);
-      observer?.disconnect?.();
+      unsubMenus();
       unsubTick?.();
       clearTimeout(toastTimer);
       for (const t of timers) clearTimeout(t);
