@@ -161,16 +161,32 @@ test('feature: a later collapsible in the same turn restores the former last one
 
 test('feature: replaced (detached) label node record is dropped', () => {
   const t = setup({ toolToggle: true });
+  t.a2.trig.setAttribute('title', 'native tip');
   const off = turnTimingFeature.mount(t.ctx);
   t.push(t.state);
+  assert.equal(t.a2.trig.getAttribute('title'), '14:30:00 08/12');
   const old = t.a2.label;
   assert.ok(old.listeners.get('click'));
   t.a2.trig.children = [];
   const fresh = t.a2.trig.add(new El(null, 'Worked for 9s', 'span'));
   t.tick();
   assert.equal(fresh.textContent, '⏱ 1m 23s');
+  assert.equal(t.a2.trig.getAttribute('title'), '14:30:00 08/12'); // tooltip kept right after apply
   assert.equal(old.listeners.size, 0);
   assert.equal(old.hasAttribute('data-agy-lite-turn-timing'), false);
   off();
   assert.equal(fresh.textContent, 'Worked for 9s');
+  assert.equal(t.a2.trig.getAttribute('title'), 'native tip'); // true original, not the rewritten tooltip
+});
+
+test('feature: replaced label with no original title ends with no title', () => {
+  const t = setup();
+  const off = turnTimingFeature.mount(t.ctx);
+  t.push(t.state);
+  t.a2.trig.children = [];
+  t.a2.trig.add(new El(null, 'Worked for 9s', 'span'));
+  t.tick();
+  assert.equal(t.a2.trig.getAttribute('title'), '14:30:00 08/12');
+  off();
+  assert.equal(t.a2.trig.getAttribute('title'), null);
 });

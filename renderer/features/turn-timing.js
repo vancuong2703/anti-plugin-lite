@@ -83,20 +83,24 @@ export const turnTimingFeature = {
     function apply() {
       if (!state || !Array.isArray(state.turns)) return;
       const toggle = Boolean(ctx.settings?.toolToggle);
-      const triggers = collapsiblesByTurn(document);
-      const seen = new Set();
-      triggers.forEach((trigger, i) => {
+      const targets = [];
+      collapsiblesByTurn(document).forEach((trigger, i) => {
         if (!trigger) return;
         const label = findLabel(trigger);
-        if (!label) return;
         const turn = state.turns[i];
-        const text = timingLabel(turn);
+        const text = label ? timingLabel(turn) : null;
+        if (text != null) targets.push({ trigger, label, turn, text });
+      });
+      // Clean stale records FIRST (turn gained a later collapsible, React replaced the node, turn running again),
+      // so a surviving trigger gets its true original title back before new records capture it.
+      const seen = new Set(targets.map((t) => t.label));
+      for (const [label, rec] of [...records]) {
+        if (seen.has(label)) continue;
+        restore(label, rec);
+        records.delete(label);
+      }
+      for (const { trigger, label, turn, text } of targets) {
         let rec = records.get(label);
-        if (text == null) { // running/unknown: leave native text alone
-          if (rec) { restore(label, rec); records.delete(label); }
-          return;
-        }
-        seen.add(label);
         if (!rec) {
           const title = trigger.getAttribute?.('title');
           rec = { text: label.textContent, trigger, title: title ?? '', hadTitle: title != null, onClick: null, cursor: '' };
@@ -107,12 +111,6 @@ export const turnTimingFeature = {
         const tip = completionTooltip(turn.completedAtIso);
         if (tip && trigger.getAttribute?.('title') !== tip) trigger.setAttribute?.('title', tip);
         setToggle(label, rec, toggle);
-      });
-      // Drop records for labels no longer targeted (turn gained a later collapsible, or React replaced the node).
-      for (const [label, rec] of [...records]) {
-        if (seen.has(label)) continue;
-        restore(label, rec);
-        records.delete(label);
       }
     }
 
