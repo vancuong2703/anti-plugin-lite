@@ -59,12 +59,14 @@ test('scope code returns only code|command|output; text excludes them', async ()
 
 test('accented query, special chars, short query', async () => {
   const appData = fixture('misc');
-  makeConv(appData, 'c1', [user(0, 'mọi thứ đều ổn rồi'), planner(1, 'quote a"b\c here')]);
+  makeConv(appData, 'c1', [user(0, 'mọi thứ đều ổn rồi'), planner(1, 'quote a"b\\c here')]);
   const a = await searchTranscripts('ổn', { appData });
   assert.equal(a.results.length, 1);
   assert.equal(a.results[0].snippet.substr(a.results[0].matchIndex, a.results[0].matchLength), 'ổn');
-  const b = await searchTranscripts('a"b\c', { appData });
+  const b = await searchTranscripts('a"b\\c', { appData });
   assert.equal(b.results.length, 1);
+  assert.equal(b.results[0].kind, 'response');
+  assert.equal(b.results[0].snippet.substr(b.results[0].matchIndex, b.results[0].matchLength), 'a"b\\c');
   const c = await searchTranscripts('a', { appData });
   assert.deepEqual(c.results, []);
 });
@@ -92,4 +94,21 @@ test('excludeIds, turnNumber, ordering, maxResults', async () => {
 test('missing brain dir returns empty', async () => {
   const r = await searchTranscripts('needle', { appData: join(root, 'nope') });
   assert.deepEqual(r.results, []);
+});
+
+test('large file: only the tail is scanned, turn number comes from the prefix', async () => {
+  const appData = fixture('big');
+  const pad = i => planner(i, 'p'.repeat(300));
+  makeConv(appData, 'big', [
+    user(0, 'first midneedle'), pad(1), user(2, 'second'), pad(3), pad(4), planner(5, 'midneedle again ' + 'q'.repeat(200)),
+    pad(6), pad(7), user(8, 'third'), planner(9, 'tailneedle here'),
+  ]);
+  const opts = { appData, maxFileBytes: 1500, tailBytes: 600 };
+  const tail = await searchTranscripts('tailneedle', opts);
+  assert.equal(tail.results.length, 1);
+  assert.equal(tail.results[0].turnNumber, 3);
+  assert.equal(tail.results[0].stepIndexStart, 8);
+  assert.equal(tail.results[0].stepIndex, 9);
+  const mid = await searchTranscripts('midneedle', opts);
+  assert.deepEqual(mid.results, []);
 });
