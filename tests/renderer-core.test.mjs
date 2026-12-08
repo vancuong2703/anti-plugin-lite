@@ -189,3 +189,24 @@ test('registry: mounted(), registeredKeys(), and unavailable() drops entries of 
   reg.apply({ enabled: false }, {});
   assert.deepEqual(reg.mounted(), ['p']);
 });
+
+test('watchCapabilities: trigger appearing after the initial attempts still resolves service and re-reports', async () => {
+  const { watchCapabilities } = await import('../renderer/core/bindings.js');
+  let present = false;
+  const doc = { querySelector: () => (present ? {} : null) };
+  const service = {};
+  const resolve = () => ({ caps: { service, store: null }, missing: ['store'] });
+  const calls = [];
+  let slowCalls = 0;
+  await watchCapabilities({
+    doc, resolve, attempts: 2, sleep: async () => {},
+    slowSleep: async () => { slowCalls++; if (slowCalls === 2) present = true; if (slowCalls > 3) await new Promise(() => {}); },
+    onCaps: (r) => calls.push({ service: r.caps.service, missing: r.missing }),
+  });
+  assert.equal(calls.length, 1); // fallback apply with empty caps
+  assert.equal(calls[0].service, null);
+  // wait for the background loop to find the trigger
+  for (let i = 0; i < 20 && calls.length < 2; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].service, service);
+});

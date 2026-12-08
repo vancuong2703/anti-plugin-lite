@@ -3,5 +3,6 @@ import { createPanelFeature } from './panel.js';
 import { compactFeature } from './compact.js';
 import { outlineFeature } from './outline.js';
 import { i18nViFeature } from './i18n-vi.js';
+import { composerBarFeature } from './composer-bar.js';
 
-export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature];
+export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature, composerBarFeature];

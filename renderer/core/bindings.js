@@ -35,33 +35,49 @@ export function resolveCapabilities(doc = globalThis.document) {
   return { caps, missing: names.filter((n) => !caps[n]) };
 }
 
+const slowSleepDefault = (ms) => new Promise((r) => { const t = setTimeout(r, ms); t.unref?.(); });
+
 // Waits for the trigger, resolves caps once and reports immediately via onCaps (never blocks
-// the first apply on missing caps). Keeps re-resolving in the background (bounded), calling
-// onCaps again only when a previously-missing capability appears.
+// the first apply on missing caps). Keeps re-resolving in the background, calling onCaps again
+// only when a previously-missing capability appears. After the fast phase (`attempts`) it keeps
+// polling slowly (`slowIntervalMs`) for the life of the page, so a chat screen reached later
+// still resolves its capabilities; the returned promise settles after the fast phase.
 export async function watchCapabilities({
   doc = globalThis.document,
   onCaps,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  slowSleep = slowSleepDefault,
   isDisposed = () => false,
   attempts = 30,
   intervalMs = 1000,
+  slowIntervalMs = 5000,
   resolve = resolveCapabilities,
 }) {
   let reported = null;
-  for (let i = 0; i < attempts && !isDisposed(); i++) {
-    if (doc?.querySelector?.(TRIGGER)) {
-      const r = resolve(doc);
-      if (!reported || r.missing.length < reported.length) {
-        reported = r.missing;
-        onCaps(r);
-      }
-      if (!r.missing.length) return;
+  // Returns true when every capability is resolved.
+  function step() {
+    if (!doc?.querySelector?.(TRIGGER)) return false;
+    const r = resolve(doc);
+    if (!reported || r.missing.length < reported.length) {
+      reported = r.missing;
+      onCaps(r);
     }
+    return !r.missing.length;
+  }
+  for (let i = 0; i < attempts && !isDisposed(); i++) {
+    if (step()) return;
     await sleep(intervalMs);
   }
+  if (isDisposed()) return;
   // The trigger never appeared (e.g. a settings screen at boot): still apply once so that
   // features that need no capability (alwaysOn panel) mount.
-  if (!reported && !isDisposed()) {
+  if (!reported) {
     onCaps({ caps: { service: null, store: null }, missing: Object.keys(FINDERS) });
   }
+  (async () => {
+    while (!isDisposed()) {
+      await slowSleep(slowIntervalMs);
+      if (isDisposed() || step()) return;
+    }
+  })();
 }
