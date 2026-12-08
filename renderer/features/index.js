@@ -5,5 +5,6 @@ import { outlineFeature } from './outline.js';
 import { i18nViFeature } from './i18n-vi.js';
 import { composerBarFeature } from './composer-bar.js';
 import { unreadBadgeFeature } from './unread-badge.js';
+import { turnTimingFeature } from './turn-timing.js';
 
-export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature, composerBarFeature, unreadBadgeFeature];
+export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature, composerBarFeature, unreadBadgeFeature, turnTimingFeature];
