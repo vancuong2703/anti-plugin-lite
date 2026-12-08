@@ -33,6 +33,14 @@ const FINDERS = {
 // The model trigger is absent on the landing page; the settings button is always there.
 const safeValues = (el) => { try { return el ? providerValues(el) : []; } catch { return []; } };
 
+// Re-resolves just the service object (it can be re-created after mount, e.g. after navigation).
+export function resolveService(doc = globalThis.document) {
+  try {
+    const vals = safeValues(doc?.querySelector?.(TRIGGER)).concat(safeValues(doc?.querySelector?.(SETTINGS)));
+    return FINDERS.service(vals);
+  } catch { return null; }
+}
+
 export function resolveCapabilities(doc = globalThis.document, { scope = globalThis } = {}) {
   const names = Object.keys(FINDERS);
   const caps = {};
