@@ -14,6 +14,11 @@ export const EXPECTED_MOUNTED = [
   'context-popover',
   'search-enhancer',
   'export-menu',
+  'request-config',
+  'branching',
+  'message-edit',
+  'file-menu',
+  'running-group',
 ];
 
 export const VERIFY_EXPRESSION = `(() => {

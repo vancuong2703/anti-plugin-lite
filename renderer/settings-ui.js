@@ -37,9 +37,9 @@ export const SETTINGS_UI = [
       [1000000, '1M', 'Giữ lịch sử dài tối đa trước khi nén.'],
     ],
   },
-  { group: 'Hội thoại', key: 'branching', label: 'Phân nhánh hội thoại', description: '', kind: T },
-  { group: 'Hội thoại', key: 'messageEdit', label: 'Sửa tin nhắn', description: '', kind: T },
-  { group: 'Hội thoại', key: 'fileMenu', label: 'Menu chuột phải cho file', description: '', kind: T },
-  { group: 'Hội thoại', key: 'runningGroup', label: 'Nhóm hội thoại đang chạy', description: '', kind: T },
+  { group: 'Hội thoại', key: 'branching', label: 'Phân nhánh hội thoại', description: 'Thêm mục Phân nhánh vào menu hội thoại và nút ở chân mỗi câu trả lời.', kind: T },
+  { group: 'Hội thoại', key: 'messageEdit', label: 'Sửa tin nhắn', description: 'Sửa tin nhắn của bạn ngay tại chỗ rồi tạo lại từ lượt đó.', kind: T },
+  { group: 'Hội thoại', key: 'fileMenu', label: 'Menu chuột phải cho file', description: 'Chuột phải vào liên kết file trong chat hoặc cây Files để mở bằng ứng dụng, mở thư mục, sao chép đường dẫn hoặc đính kèm.', kind: T },
+  { group: 'Hội thoại', key: 'runningGroup', label: 'Nhóm hội thoại đang chạy', description: 'Ghim các hội thoại đang chạy, subagent và mục chờ duyệt lên đầu thanh bên.', kind: T },
   { group: 'Hội thoại', key: 'importer', label: 'Nhập hội thoại', description: '', kind: T },
 ];

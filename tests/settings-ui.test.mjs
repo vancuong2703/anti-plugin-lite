@@ -33,14 +33,15 @@ test('SETTINGS_UI: dependsOn, contextLimit, quotaPollSeconds, and ring color opt
   }
 });
 
-test('Phase 2 settings descriptions, feature registry, and EXPECTED_MOUNTED match', () => {
+test('Phase 2 & 3 settings descriptions, feature registry, and EXPECTED_MOUNTED match', () => {
   const by = (k) => SETTINGS_UI.find((e) => e.key === k);
-  for (const key of ['tokenStats', 'fullTextSearch', 'subagentInfo', 'exportMarkdown']) {
+  for (const key of ['tokenStats', 'fullTextSearch', 'subagentInfo', 'exportMarkdown', 'branching', 'messageEdit', 'fileMenu', 'runningGroup']) {
     assert.ok(by(key)?.description?.trim().length > 0, `${key} has non-empty description`);
   }
   const ids = FEATURES.map((f) => f.id);
-  for (const id of ['context-popover', 'search-enhancer', 'export-menu']) {
+  for (const id of ['context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group']) {
     assert.ok(ids.includes(id), `FEATURES includes ${id}`);
   }
+  assert.equal(ids.length, 15);
   assert.deepEqual(ids, EXPECTED_MOUNTED);
 });

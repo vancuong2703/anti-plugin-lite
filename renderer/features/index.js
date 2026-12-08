@@ -9,6 +9,11 @@ import { turnTimingFeature } from './turn-timing.js';
 import { contextPopoverFeature } from './context-popover.js';
 import { searchEnhancerFeature } from './search-enhancer.js';
 import { exportMenuFeature } from './export-menu.js';
+import { requestConfigFeature } from './request-config.js';
+import { branchingFeature } from './branching.js';
+import { messageEditFeature } from './message-edit.js';
+import { fileMenuFeature } from './file-menu.js';
+import { runningGroupFeature } from './running-group.js';
 
 export const FEATURES = [
   createPanelFeature(),
@@ -21,4 +26,9 @@ export const FEATURES = [
   contextPopoverFeature,
   searchEnhancerFeature,
   exportMenuFeature,
+  requestConfigFeature,
+  branchingFeature,
+  messageEditFeature,
+  fileMenuFeature,
+  runningGroupFeature,
 ];
