@@ -1,18 +1,38 @@
-import { el, injectStyle } from '../core/dom.js';
+import { el, svgEl, injectStyle } from '../core/dom.js';
 import { SETTINGS_UI } from '../settings-ui.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
+const SETTINGS_BTN = '[data-testid="settings-button"]';
+const ENTRY = '[data-agy-lite-entry]';
 const TABS = [['stats', 'Thống kê'], ['import', 'Nhập hội thoại'], ['settings', 'Cài đặt']];
 
+export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
+
+function icon(size) {
+  return svgEl('svg', {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true',
+  }, AGY_LITE_ICON_PATHS.map((d) => svgEl('path', { d })));
+}
+
+const classOf = (n) => (n && (n.className || n.getAttribute?.('class'))) || '';
+
 const CSS = `
-[data-agy-lite-entry]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--foreground,inherit);opacity:.85}
-[data-agy-lite-entry]:hover{opacity:1;background:var(--accent,rgba(128,128,128,.18))}
-[data-agy-lite-panel]{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
-.agy-lite-box{width:min(640px,92vw);max-height:84vh;display:flex;flex-direction:column;border-radius:10px;overflow:hidden;background:var(--background,#1e1e1e);color:var(--foreground,#ddd);border:1px solid var(--border,rgba(128,128,128,.35));box-shadow:0 12px 40px rgba(0,0,0,.45);font-size:13px}
-.agy-lite-tabs{display:flex;gap:4px;padding:8px 8px 0;border-bottom:1px solid var(--border,rgba(128,128,128,.35))}
-.agy-lite-tab{padding:6px 12px;cursor:pointer;border-bottom:2px solid transparent;opacity:.7}
-.agy-lite-tab[aria-selected="true"]{opacity:1;border-bottom-color:var(--primary,#4d8ef0)}
-.agy-lite-body{padding:12px 16px;overflow:auto}
+[data-agy-lite-entry][data-agy-lite-fallback]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--foreground,inherit);background:transparent;border:0;width:calc(100% - 8px);text-align:left}
+[data-agy-lite-entry][data-agy-lite-fallback]:hover{background:var(--accent,rgba(128,128,128,.18))}
+[data-agy-lite-entry][data-active="true"]{background:var(--sidebar-muted,rgba(128,128,128,.18))}
+[data-agy-lite-panel]{position:fixed;top:0;bottom:0;right:0;left:0;z-index:50;display:flex;flex-direction:column;background:var(--background,#1e1e1e);color:var(--foreground,#ddd);font-size:13px}
+.agy-lite-head{display:flex;align-items:center;gap:8px;padding:12px 20px;border-bottom:1px solid var(--border,rgba(128,128,128,.35));font-size:15px;font-weight:600}
+.agy-lite-head .agy-lite-title{flex:1}
+.agy-lite-close{width:28px;height:28px;border-radius:6px;cursor:pointer;color:inherit;background:transparent;border:0;font-size:18px;line-height:1}
+.agy-lite-close:hover{background:var(--muted,rgba(128,128,128,.2))}
+.agy-lite-pagebody{flex:1;min-height:0;display:flex}
+.agy-lite-tabs{width:200px;flex:none;display:flex;flex-direction:column;gap:2px;padding:12px 8px;border-right:1px solid var(--border,rgba(128,128,128,.35))}
+.agy-lite-tab{padding:6px 12px;cursor:pointer;border-radius:6px;opacity:.7}
+.agy-lite-tab:hover{opacity:1}
+.agy-lite-tab[aria-selected="true"]{opacity:1;background:var(--muted,rgba(128,128,128,.2))}
+.agy-lite-scroll{flex:1;min-width:0;overflow:auto;padding:12px 24px}
+.agy-lite-body{max-width:760px}
 .agy-lite-group{font-weight:600;margin:12px 0 4px;opacity:.9}
 .agy-lite-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
 .agy-lite-row[data-disabled="true"]{opacity:.45}
@@ -31,16 +51,50 @@ export function createPanelFeature() {
       const { rpc, ticker, registry, applySettings } = ctx;
       let settings = ctx.settings;
       let overlay = null;
+      let pageBody = null;
       let tab = 'settings';
       let error = '';
       let onKey = null;
+      let onResize = null;
       const removeStyle = injectStyle('panel', CSS);
 
+      const syncEntry = () => {
+        const e = document.querySelector(ENTRY);
+        if (!e) return;
+        e.setAttribute('aria-pressed', String(!!overlay));
+        e.setAttribute('data-active', String(!!overlay));
+      };
+
+      const buildEntry = (settingsBtn) => {
+        let wrapCls = 'shrink-0 flex items-center';
+        let innerCls = 'flex shrink-0';
+        let cls = 'agy-lite-entry-fallback';
+        if (settingsBtn) {
+          cls = classOf(settingsBtn) || cls;
+          const w = settingsBtn.children?.[0];
+          if (w && classOf(w)) wrapCls = classOf(w);
+          const i = w?.children?.[0];
+          if (i && classOf(i)) innerCls = classOf(i);
+        }
+        return el('button', { type: 'button', 'data-agy-lite-entry': true, 'data-agy-lite-fallback': !settingsBtn, class: cls, onclick: toggle },
+          el('span', { class: wrapCls }, el('span', { class: innerCls }, icon(16))),
+          el('span', {}, 'Agy Lite'));
+      };
+
       const attachEntry = () => {
-        if (document.querySelector('[data-agy-lite-entry]')) return;
-        const side = document.querySelector(SIDEBAR);
-        if (!side) return;
-        side.append(el('div', { 'data-agy-lite-entry': true, role: 'button', tabindex: '0', onclick: open }, 'Agy Lite'));
+        const existing = document.querySelector(ENTRY);
+        const settingsBtn = document.querySelector(SETTINGS_BTN);
+        if (settingsBtn?.parentNode) {
+          if (existing && existing.nextSibling === settingsBtn) return;
+          existing?.remove();
+          settingsBtn.parentNode.insertBefore(buildEntry(settingsBtn), settingsBtn);
+        } else {
+          if (existing) return;
+          const side = document.querySelector(SIDEBAR);
+          if (!side) return;
+          side.append(buildEntry(null));
+        }
+        syncEntry();
       };
 
       async function change(patch) {
@@ -79,45 +133,63 @@ export function createPanelFeature() {
             el('button', { class: 'agy-lite-btn', 'data-agy-lite-toggle': true, onclick: () => change({ enabled: !on }) }, on ? 'Tắt Agy Lite' : 'Bật Agy Lite')),
           ...rows,
           el('div', { class: 'agy-lite-group' }, 'Không khả dụng'),
-          un.length
+          ...(un.length
             ? un.map((u) => el('div', { class: 'agy-lite-desc' }, `${u.id}: thiếu ${u.missing.join(', ')}`))
-            : el('div', { class: 'agy-lite-desc' }, 'Không có.'),
+            : [el('div', { class: 'agy-lite-desc' }, 'Không có.')]),
           error && el('div', { class: 'agy-lite-err' }, error),
         ];
       }
 
       function render() {
         if (!overlay) return;
-        const box = overlay.firstChild;
-        box.replaceChildren(
+        pageBody.replaceChildren(
           el('div', { class: 'agy-lite-tabs', role: 'tablist' },
-            TABS.map(([id, label]) => el('div', { class: 'agy-lite-tab', role: 'tab', 'aria-selected': id === tab, onclick: () => { tab = id; render(); } }, label))),
-          el('div', { class: 'agy-lite-body' }, tab === 'settings' ? settingsTab() : 'Sẽ có ở bản tiếp theo.'));
+            TABS.map(([id, label]) => el('div', { class: 'agy-lite-tab', role: 'tab', 'aria-selected': String(id === tab), onclick: () => { tab = id; render(); } }, label))),
+          el('div', { class: 'agy-lite-scroll' },
+            el('div', { class: 'agy-lite-body' }, tab === 'settings' ? settingsTab() : 'Sẽ có ở bản tiếp theo.')));
       }
+
+      const sidebarRight = () => document.querySelector(SIDEBAR)?.getBoundingClientRect?.().right ?? 0;
 
       function close() {
         if (onKey) document.removeEventListener('keydown', onKey, true);
+        if (onResize) window.removeEventListener?.('resize', onResize);
         onKey = null;
+        onResize = null;
         overlay?.remove();
         overlay = null;
+        pageBody = null;
+        syncEntry();
       }
 
       function open() {
         if (overlay) return;
-        overlay = el('div', { 'data-agy-lite-panel': true, onclick: (ev) => { if (ev.target === overlay) close(); } },
-          el('div', { class: 'agy-lite-box' }));
+        pageBody = el('div', { class: 'agy-lite-pagebody' });
+        overlay = el('div', { 'data-agy-lite-panel': true },
+          el('div', { class: 'agy-lite-head' },
+            icon(18),
+            el('span', { class: 'agy-lite-title' }, 'Agy Lite'),
+            el('button', { type: 'button', class: 'agy-lite-close', 'aria-label': 'Đóng', onclick: close }, '×')),
+          pageBody);
+        const place = () => { if (overlay) overlay.style.left = `${sidebarRight()}px`; };
+        place();
+        onResize = place;
+        window.addEventListener?.('resize', onResize);
         onKey = (ev) => { if (ev.key === 'Escape') close(); };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);
         render();
+        syncEntry();
       }
+
+      function toggle() { if (overlay) close(); else open(); }
 
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);
       return () => {
         unsub();
         close();
-        document.querySelector('[data-agy-lite-entry]')?.remove();
+        document.querySelector(ENTRY)?.remove();
         removeStyle();
       };
     },
