@@ -137,17 +137,23 @@ export async function attachFileToComposer(fileInfo, sourceEl, lexical) {
       ? new FileCtor([bytes], fileInfo.name || 'attachment', { type: fileInfo.mimeType || 'application/octet-stream' })
       : { name: fileInfo.name || 'attachment', type: fileInfo.mimeType || 'application/octet-stream', size: bytes.length, bytes };
     await box.attachFiles([file]);
+    editor?.focus?.();
+    box.getInputCardElement?.()?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     return { ok: true, mode: 'media' };
   }
 
   if (!editor) return { ok: false, reason: 'NO_EDITOR' };
   if (!fileInfo.isDirectory && typeof lexical?.MUa === 'function') {
     lexical.MUa(editor, fileInfo.uri);
+    editor.focus?.();
+    box?.getInputCardElement?.()?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     return { ok: true, mode: 'mention' };
   }
   if (typeof lexical?.Gy === 'function' && typeof lexical?.Shd === 'function') {
     const kind = fileInfo.kind || (fileInfo.isDirectory ? 'directory' : 'file');
     lexical.Gy(editor, lexical.Shd(kind, fileInfo.uri));
+    editor.focus?.();
+    box?.getInputCardElement?.()?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
     return { ok: true, mode: 'mention' };
   }
   return { ok: false, reason: 'NO_LEXICAL' };

@@ -2,39 +2,47 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { collectRunningItems, runningGroupFeature } from '../renderer/features/running-group.js';
 
-test('collectRunningItems excludes background/archived/killed and sorts by priority then recency', () => {
+test('collectRunningItems matches Antigravity status enum, waitingSteps, notFullyIdle, and exclusions', () => {
   const state = {
     trajectorySummaries: {
       summaries: {
-        bg: { summary: 'Background', trajectoryType: 23, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
-        arch: { summary: 'Archived', annotations: { archived: true }, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
-        dead: { summary: 'Killed', killed: true, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
-        rOld: { summary: 'Running Old', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 100 },
-        rNew: { summary: 'Running New', status: 2, updatedAt: 300 },
-        wOne: { summary: 'Waiting', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 50 },
-        sOne: { summary: 'Stopping', status: 'CASCADE_RUN_STATUS_STOPPING', updatedAt: 500 },
+        bg: { summary: 'Background', trajectoryType: 23, status: 2, updatedAt: 900 },
+        bgMeta: { summary: 'Background Meta', trajectoryMetadata: { trajectoryType: 23 }, status: 2, updatedAt: 900 },
+        arch: { summary: 'Archived', annotations: { archived: true }, status: 2, updatedAt: 900 },
+        dead: { summary: 'Killed', killed: true, status: 2, updatedAt: 900 },
+        idleTerm: { summary: 'Idle Terminal', status: 1, notFullyIdle: true, terminationReason: 1, updatedAt: 900 },
+        idleLive: { summary: 'Not Fully Idle', status: 1, notFullyIdle: true, terminationReason: 0, updatedAt: 80 },
+        rSubFlag: { summary: 'Has Subagents', status: 1, hasRunningSubagents: true, updatedAt: 70 },
+        r4: { summary: 'Status 4 Running', status: 4, updatedAt: 400 },
+        r2: { summary: 'Status 2 Running', status: 2, updatedAt: 300 },
+        wSteps: { summary: 'Waiting Steps', status: 2, waitingSteps: [{ stepIndex: 1 }], updatedAt: 50 },
+        sOne: { summary: 'Stopping', status: 3, updatedAt: 500 },
       },
     },
   };
 
-  const items = collectRunningItems(state, 'rNew');
+  const items = collectRunningItems(state, 'r2');
   assert.deepEqual(items.map((x) => [x.id, x.status, x.isCurrent]), [
-    ['wOne', 'waiting', false],
-    ['rNew', 'running', true],
-    ['rOld', 'running', false],
+    ['wSteps', 'waiting', false],
+    ['r4', 'running', false],
+    ['r2', 'running', true],
+    ['idleLive', 'running', false],
+    ['rSubFlag', 'running', false],
     ['sOne', 'stopping', false],
   ]);
 });
 
-test('collectRunningItems rolls up subagents to root and survives parent cycles', () => {
+test('collectRunningItems rolls up subagents via trajectoryMetadata, skips orphan children, and survives cycles', () => {
   const state = {
     trajectorySummaries: {
       summaries: {
-        root: { summary: 'Parent Task', status: 'IDLE', updatedAt: 100 },
-        sub1: { summary: 'Sub 1', parentCascadeId: 'root', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 200 },
-        sub2: { summary: 'Sub 2', parentCascadeId: 'sub1', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 300 },
-        cycA: { summary: 'Cycle A', parentCascadeId: 'cycB', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 50 },
-        cycB: { summary: 'Cycle B', parentCascadeId: 'cycA', status: 'IDLE', updatedAt: 40 },
+        root: { summary: 'Parent Task', status: 1, updatedAt: 100 },
+        sub1: { summary: 'Sub 1', trajectoryMetadata: { parentConversationId: 'root' }, status: 2, updatedAt: 200 },
+        sub2: { summary: 'Sub 2', trajectoryMetadata: { rootConversationId: 'root' }, status: 2, waitingSteps: [{}], updatedAt: 300 },
+        orphanSub: { summary: 'Orphan', nestingDepth: 1, status: 2, updatedAt: 400 },
+        orphanSq: { summary: 'Orphan SQ', trajectoryType: 22, status: 2, updatedAt: 400 },
+        cycA: { summary: 'Cycle A', parentCascadeId: 'cycB', status: 2, updatedAt: 50 },
+        cycB: { summary: 'Cycle B', parentCascadeId: 'cycA', status: 1, updatedAt: 40 },
       },
     },
   };
@@ -44,7 +52,7 @@ test('collectRunningItems rolls up subagents to root and survives parent cycles'
   assert.ok(rootItem);
   assert.equal(rootItem.status, 'waiting');
   assert.equal(rootItem.activeSubagents, 2);
-  assert.equal(items.some((x) => x.id === 'sub1' || x.id === 'sub2'), false);
+  assert.equal(items.some((x) => ['sub1', 'sub2', 'orphanSub', 'orphanSq'].includes(x.id)), false);
   // Cycle resolves cleanly without infinite loop
   assert.equal(items.length, 2);
 });

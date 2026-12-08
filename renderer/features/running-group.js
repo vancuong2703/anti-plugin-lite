@@ -120,18 +120,27 @@ const CSS = `
 }
 `;
 
+const isTerminalReason = (r) => [1, 2, 3, 6, 11].includes(r);
+
+function isExcludedSummary(s) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.trajectoryType === 23 || s.trajectoryMetadata?.trajectoryType === 23 || s.trajectoryType === 'TRAJECTORY_TYPE_BACKGROUND') return true;
+  if (s.annotations?.archived === true || s.archived === true) return true;
+  if (s.killed === true || s.annotations?.killed === true) return true;
+  return false;
+}
+
 function classifyStatus(s) {
-  if (!s || typeof s !== 'object') return null;
-  if (s.trajectoryType === 23 || s.trajectoryType === 'TRAJECTORY_TYPE_BACKGROUND') return null;
-  if (s.annotations?.archived === true || s.archived === true) return null;
-  if (s.killed === true || s.annotations?.killed === true) return null;
+  if (!s || typeof s !== 'object' || isExcludedSummary(s)) return null;
 
   const raw = s.status ?? s.runStatus;
+  const termReason = s.executorMetadata?.terminationReason ?? s.latestExecutorTerminationReason ?? s.terminationReason;
+
   if (
+    (Array.isArray(s.waitingSteps) && s.waitingSteps.length > 0) ||
     s.waitingForUser === true ||
     s.hasPendingApproval === true ||
     s.pendingApproval === true ||
-    raw === 4 ||
     raw === 'CASCADE_RUN_STATUS_WAITING_FOR_USER' ||
     raw === 'WAITING_FOR_USER'
   ) return 'waiting';
@@ -146,20 +155,46 @@ function classifyStatus(s) {
   if (
     s.isRunning === true ||
     raw === 2 ||
+    raw === 4 ||
     raw === 'CASCADE_RUN_STATUS_RUNNING' ||
-    raw === 'RUNNING'
+    raw === 'RUNNING' ||
+    (raw === 1 && !isTerminalReason(termReason) && Boolean(s.notFullyIdle)) ||
+    Boolean(s.hasRunningSubagents || s.hasActiveChildren)
   ) return 'running';
 
   return null;
 }
 
-function parentIdOf(s) {
-  const p = s?.parentCascadeId || s?.parentId || s?.annotations?.parentCascadeId || s?.rootCascadeId || null;
-  return typeof p === 'string' && p ? p : null;
+function parentIdOf(s, fork = null) {
+  const meta = s?.trajectoryMetadata ?? {};
+  const p = meta.parentConversationId
+    || s?.parentConversationId
+    || meta.parentCascadeId
+    || s?.parentCascadeId
+    || s?.baseTrajectoryIdentifier?.identifier?.value
+    || meta.baseTrajectoryIdentifier?.identifier?.value
+    || s?.parentId
+    || s?.annotations?.parentCascadeId
+    || fork?.parentConversationId
+    || null;
+  return typeof p === 'string' && p.trim() ? p.trim() : null;
+}
+
+function isChildSummary(s, fork = null) {
+  if (!s || typeof s !== 'object') return false;
+  const meta = s.trajectoryMetadata ?? {};
+  return Boolean(
+    parentIdOf(s, fork)
+    || Number(s.nestingDepth || meta.nestingDepth || 0) > 0
+    || s.trajectoryType === 22
+    || meta.trajectoryType === 22
+    || s.isSideQuestion
+    || meta.isSideQuestion,
+  );
 }
 
 function timestampOf(s) {
-  const raw = s?.lastModifiedTime ?? s?.updatedAt ?? s?.createdTime ?? s?.createdAt ?? 0;
+  const raw = s?.lastModifiedTime ?? s?.updatedAt ?? s?.trajectoryMetadata?.createdAt ?? s?.createdTime ?? s?.createdAt ?? 0;
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (typeof raw === 'string') {
     const n = Date.parse(raw);
@@ -184,23 +219,36 @@ function higherStatus(a, b) {
 
 export function collectRunningItems(state, currentCid = null) {
   const summaries = state?.trajectorySummaries?.summaries ?? {};
-  const forks = state?.ephemeralFork?.forks;
-  const all = { ...summaries };
-  if (forks && typeof forks === 'object') {
-    const entries = Array.isArray(forks) ? forks.map((f) => [f?.id || f?.cascadeId, f]) : Object.entries(forks);
+  const externalSummaries = state?.trajectorySummaries?.externalSummaries ?? {};
+  const forksRaw = state?.ephemeralFork?.forks;
+  const forkMap = {};
+  if (forksRaw && typeof forksRaw === 'object') {
+    const entries = Array.isArray(forksRaw) ? forksRaw.map((f) => [f?.id || f?.cascadeId, f]) : Object.entries(forksRaw);
     for (const [id, f] of entries) {
-      if (id && f && !(id in all)) all[id] = f;
+      if (id && f) forkMap[id] = f;
     }
+  }
+
+  const all = { ...summaries };
+  for (const [id, s] of Object.entries(externalSummaries)) {
+    if (id && s && !(id in all)) all[id] = s;
+  }
+  for (const [id, f] of Object.entries(forkMap)) {
+    if (id && f && !(id in all)) all[id] = f;
   }
 
   const resolveRoot = (id) => {
     let cur = id;
     const seen = new Set([cur]);
     for (let depth = 0; depth < 8; depth++) {
-      const p = parentIdOf(all[cur]);
-      if (!p || seen.has(p) || !(p in all)) break;
+      const item = all[cur];
+      const root = item?.trajectoryMetadata?.rootConversationId || item?.rootConversationId;
+      if (typeof root === 'string' && root.trim() && root.trim() !== cur) return root.trim();
+      const p = parentIdOf(item, forkMap[cur]);
+      if (!p || seen.has(p)) break;
       seen.add(p);
       cur = p;
+      if (!(cur in all)) break;
     }
     return cur;
   };
@@ -210,10 +258,9 @@ export function collectRunningItems(state, currentCid = null) {
     const st = classifyStatus(s);
     if (!st) continue;
     const rootId = resolveRoot(id);
+    if (rootId === id && isChildSummary(s, forkMap[id])) continue;
     const rootSummary = all[rootId];
-    if (rootSummary && (rootSummary.trajectoryType === 23 || rootSummary.annotations?.archived === true || rootSummary.killed === true)) {
-      continue;
-    }
+    if (rootSummary && isExcludedSummary(rootSummary)) continue;
     let entry = buckets.get(rootId);
     if (!entry) {
       entry = {
