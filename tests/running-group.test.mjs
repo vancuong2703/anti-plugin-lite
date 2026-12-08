@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { collectRunningItems, runningGroupFeature } from '../renderer/features/running-group.js';
+
+test('collectRunningItems excludes background/archived/killed and sorts by priority then recency', () => {
+  const state = {
+    trajectorySummaries: {
+      summaries: {
+        bg: { summary: 'Background', trajectoryType: 23, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
+        arch: { summary: 'Archived', annotations: { archived: true }, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
+        dead: { summary: 'Killed', killed: true, status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 900 },
+        rOld: { summary: 'Running Old', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 100 },
+        rNew: { summary: 'Running New', status: 2, updatedAt: 300 },
+        wOne: { summary: 'Waiting', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 50 },
+        sOne: { summary: 'Stopping', status: 'CASCADE_RUN_STATUS_STOPPING', updatedAt: 500 },
+      },
+    },
+  };
+
+  const items = collectRunningItems(state, 'rNew');
+  assert.deepEqual(items.map((x) => [x.id, x.status, x.isCurrent]), [
+    ['wOne', 'waiting', false],
+    ['rNew', 'running', true],
+    ['rOld', 'running', false],
+    ['sOne', 'stopping', false],
+  ]);
+});
+
+test('collectRunningItems rolls up subagents to root and survives parent cycles', () => {
+  const state = {
+    trajectorySummaries: {
+      summaries: {
+        root: { summary: 'Parent Task', status: 'IDLE', updatedAt: 100 },
+        sub1: { summary: 'Sub 1', parentCascadeId: 'root', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 200 },
+        sub2: { summary: 'Sub 2', parentCascadeId: 'sub1', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 300 },
+        cycA: { summary: 'Cycle A', parentCascadeId: 'cycB', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 50 },
+        cycB: { summary: 'Cycle B', parentCascadeId: 'cycA', status: 'IDLE', updatedAt: 40 },
+      },
+    },
+  };
+
+  const items = collectRunningItems(state, null);
+  const rootItem = items.find((x) => x.id === 'root');
+  assert.ok(rootItem);
+  assert.equal(rootItem.status, 'waiting');
+  assert.equal(rootItem.activeSubagents, 2);
+  assert.equal(items.some((x) => x.id === 'sub1' || x.id === 'sub2'), false);
+  // Cycle resolves cleanly without infinite loop
+  assert.equal(items.length, 2);
+});
+
+class FakeNode {
+  constructor(tag) {
+    this.nodeType = 1;
+    this.tag = tag;
+    this.attrs = new Map();
+    this.childNodes = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this.className = '';
+  }
+  get firstChild() { return this.childNodes[0] ?? null; }
+  get nextSibling() { const s = this.parentNode?.childNodes ?? []; return s[s.indexOf(this) + 1] ?? null; }
+  get textContent() { return this.childNodes.map((c) => c.textContent ?? '').join(''); }
+  set textContent(v) { this.childNodes = v ? [{ nodeType: 3, textContent: String(v) }] : []; }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === 'class') this.className = String(v); }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  removeAttribute(k) { this.attrs.delete(k); }
+  append(...cs) {
+    for (const c of cs) {
+      const n = typeof c === 'string' ? { nodeType: 3, textContent: c } : c;
+      n.parentNode?.removeChild?.(n);
+      n.parentNode = this;
+      this.childNodes.push(n);
+    }
+  }
+  insertBefore(c, ref) {
+    c.parentNode?.removeChild?.(c);
+    c.parentNode = this;
+    const i = ref ? this.childNodes.indexOf(ref) : -1;
+    if (i < 0) this.childNodes.push(c);
+    else this.childNodes.splice(i, 0, c);
+  }
+  removeChild(c) { this.childNodes = this.childNodes.filter((x) => x !== c); c.parentNode = null; }
+  remove() { this.parentNode?.removeChild(this); }
+  addEventListener(n, f) { (this.listeners.get(n) ?? this.listeners.set(n, []).get(n)).push(f); }
+  removeEventListener(n, f) { if (this.listeners.has(n)) this.listeners.set(n, this.listeners.get(n).filter((x) => x !== f)); }
+  fire(n, ev = {}) { for (const f of [...(this.listeners.get(n) ?? [])]) f({ preventDefault() {}, stopPropagation() {}, ...ev }); }
+  all() { return this.childNodes.flatMap((c) => (c.nodeType === 1 ? [c, ...c.all()] : [])); }
+  matches(sel) {
+    return sel.split(',').some((part) => {
+      const p = part.trim();
+      const attrs = [...p.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)];
+      if (!attrs.length) return this.tag === p;
+      return attrs.every(([, k, v]) => (v === undefined ? this.hasAttribute(k) : this.getAttribute(k) === v));
+    });
+  }
+  querySelectorAll(sel) { return this.all().filter((e) => e.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
+}
+
+test('runningGroupFeature mounts after sidebar nav, reacts to store, navigates, and unmounts cleanly', async () => {
+  const doc = new FakeNode('#doc');
+  doc.head = new FakeNode('head');
+  doc.body = new FakeNode('body');
+  doc.documentElement = doc.head;
+  doc.createElement = (t) => new FakeNode(t);
+  doc.createElementNS = (_ns, t) => new FakeNode(t);
+  doc.createTextNode = (t) => ({ nodeType: 3, textContent: String(t) });
+  doc.getElementById = (id) => doc.head.all().find((e) => e.getAttribute('id') === id) ?? null;
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  doc.querySelector = (s) => doc.body.querySelector(s);
+
+  const sidebar = doc.createElement('aside');
+  const nav = doc.createElement('div'); nav.setAttribute('data-testid', 'sidebar-navigation-items');
+  const listAfter = doc.createElement('div');
+  sidebar.append(nav, listAfter);
+  doc.body.append(sidebar);
+
+  let state = { trajectorySummaries: { summaries: {} } };
+  const listeners = new Set();
+  const navigated = [];
+  const store = {
+    getState: () => state,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  const router = {
+    navigate: (opts) => navigated.push(opts),
+  };
+
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  try {
+    const unmount = runningGroupFeature.mount({
+      caps: { store, router },
+      ticker: { subscribe: () => () => {} },
+    });
+
+    const group = doc.querySelector('[data-agy-lite-running-group]');
+    assert.ok(group);
+    assert.equal(nav.nextSibling, group);
+    assert.equal(group.hasAttribute('hidden'), true);
+
+    // Update store with active & waiting items
+    state = {
+      trajectorySummaries: {
+        summaries: {
+          c1: { summary: 'Fix Build', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 200 },
+          sub1: { summary: 'Child', parentCascadeId: 'c1', status: 'CASCADE_RUN_STATUS_RUNNING', updatedAt: 210 },
+        },
+      },
+    };
+    for (const fn of listeners) fn();
+    await Promise.resolve();
+
+    assert.equal(group.hasAttribute('hidden'), false);
+    const rows = group.querySelectorAll('[role="listitem"]');
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].textContent.includes('Fix Build'));
+    assert.ok(rows[0].textContent.includes('Chờ duyệt'));
+    assert.ok(rows[0].textContent.includes('1 subagent'));
+
+    // Click row navigates
+    rows[0].fire('click');
+    assert.equal(navigated.length, 1);
+
+    // Toggle collapse
+    const hdr = group.querySelector('[aria-expanded="true"]');
+    assert.ok(hdr);
+    hdr.fire('click');
+    assert.equal(group.getAttribute('data-collapsed'), 'true');
+
+    unmount();
+    assert.equal(doc.querySelector('[data-agy-lite-running-group]'), null);
+    assert.equal(listeners.size, 0);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
