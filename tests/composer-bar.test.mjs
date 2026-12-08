@@ -45,6 +45,12 @@ test('barModel: reset tooltip, null state, null quota', () => {
   assert.equal(fmtTokens(999), '999');
 });
 
+test('barModel: context with null usedPercent is omitted', () => {
+  const quota = { fiveHour: { remaining: 0.5, resetAtIso: null }, weekly: { remaining: 0.4, resetAtIso: null } };
+  const items = barModel({ quota, state: { context: { usedTokens: 1000, maxTokens: null, usedPercent: null }, latestTps: 12 } });
+  assert.deepEqual(items.map((i) => i.kind), ['quota5h', 'quotaWeek', 'speed']);
+});
+
 // Minimal fake DOM for the mount test.
 function fakeNode(tag) {
   const n = {

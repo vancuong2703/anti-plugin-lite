@@ -67,7 +67,7 @@ export function barModel({ quota, state }) {
   if (quota?.fiveHour) items.push(quotaItem('quota5h', quota.fiveHour));
   if (quota?.weekly) items.push(quotaItem('quotaWeek', quota.weekly));
   const ctx = state?.context;
-  if (ctx && Number.isFinite(Number(ctx.usedPercent))) {
+  if (ctx && ctx.usedPercent != null && Number.isFinite(Number(ctx.usedPercent))) {
     const t = state.totals ?? {};
     const pct = fmt1(Number(ctx.usedPercent));
     items.push({
