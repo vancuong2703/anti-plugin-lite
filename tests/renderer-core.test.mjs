@@ -119,8 +119,8 @@ test('resolveCapabilities walks fiber providers', () => {
   const r = resolveCapabilities(doc);
   assert.equal(r.caps.service, service);
   assert.equal(r.caps.store, store);
-  assert.deepEqual(r.missing, ['router']);
-  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store', 'router']);
+  assert.deepEqual(r.missing, ['router', 'cascadeSchema', 'lexical']);
+  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store', 'router', 'cascadeSchema', 'lexical']);
 });
 
 test('resolveCapabilities: router needs navigate and buildRouteTree; settings-button fallback', () => {
@@ -134,7 +134,7 @@ test('resolveCapabilities: router needs navigate and buildRouteTree; settings-bu
   // trigger absent (landing page): found from settings-button only; others stay missing
   const r = resolveCapabilities({ querySelector: (s) => (s.includes('settings-button') ? settings : null) });
   assert.equal(r.caps.router, router);
-  assert.deepEqual(r.missing, ['service', 'store']);
+  assert.deepEqual(r.missing, ['service', 'store', 'cascadeSchema', 'lexical']);
   // only-navigate is skipped
   assert.equal(resolveCapabilities({ querySelector: () => trigger }).caps.router, null);
 });
@@ -174,8 +174,8 @@ test('watchCapabilities: applies once with empty caps when the trigger never app
   const calls = [];
   await watchCapabilities({ doc: { querySelector: () => null }, attempts: 3, sleep: async () => {}, onCaps: (r) => calls.push(r) });
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].caps, { service: null, store: null, router: null });
-  assert.deepEqual(calls[0].missing, ['service', 'store', 'router']);
+  assert.deepEqual(calls[0].caps, { service: null, store: null, router: null, cascadeSchema: null, lexical: null });
+  assert.deepEqual(calls[0].missing, ['service', 'store', 'router', 'cascadeSchema', 'lexical']);
   // alwaysOn feature (no requires) mounts from that apply
   const reg = createFeatureRegistry({ caps: calls[0].caps });
   const m = [];

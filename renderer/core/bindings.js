@@ -1,4 +1,6 @@
 // Capability detection of Antigravity internals (see docs/notes/probe-2.38.0.md).
+import { getNativeSymbols } from './native-symbols.js';
+
 const TRIGGER = '[data-testid="model-selector-trigger"]';
 
 const SETTINGS = '[data-testid="settings-button"]';
@@ -15,25 +17,33 @@ export function providerValues(el) {
 const isObj = (v) => v !== null && (typeof v === 'object' || typeof v === 'function');
 const isStore = (s) => isObj(s) && ['getState', 'dispatch', 'subscribe'].every((k) => typeof s[k] === 'function');
 
-// Each capability: finder(values) -> value | null. Later plans add more entries.
+// Each capability: finder(values, syms) -> value | null.
 const FINDERS = {
   service: (values) => values.find((v) => isObj(v) && typeof v.retrieveUserQuotaSummary === 'function') ?? null,
   store: (values) => values.find((v) => isObj(v) && isStore(v.store))?.store ?? null,
   router: (values) => values.find((v) => isObj(v) && typeof v.navigate === 'function' && typeof v.buildRouteTree === 'function') ?? null,
+  cascadeSchema: (_v, syms) => (syms?.I?.CascadeConfigSchema && syms?.tc && syms?.Wb
+    ? { I: syms.I, YF: syms.YF, tc: syms.tc, Wb: syms.Wb, resolve: syms.resolve, resolveName: syms.resolveName, segment: syms.segment, segmentName: syms.segmentName }
+    : null),
+  lexical: (_v, syms) => (syms?.HU && syms?.IJ && syms?.LN
+    ? { HU: syms.HU, IJ: syms.IJ, LN: syms.LN, I: syms.I, YF: syms.YF, Wb: syms.Wb, MUa: syms.MUa, Shd: syms.Shd, Gy: syms.Gy }
+    : null),
 };
 
 // The model trigger is absent on the landing page; the settings button is always there.
 const safeValues = (el) => { try { return el ? providerValues(el) : []; } catch { return []; } };
 
-export function resolveCapabilities(doc = globalThis.document) {
+export function resolveCapabilities(doc = globalThis.document, { scope = globalThis } = {}) {
   const names = Object.keys(FINDERS);
   const caps = {};
   const values = safeValues(doc?.querySelector?.(TRIGGER));
   let routerValues = values;
   if (!FINDERS.router(values)) routerValues = values.concat(safeValues(doc?.querySelector?.(SETTINGS)));
+  let syms = null;
+  try { syms = getNativeSymbols(scope); } catch { syms = null; }
   for (const n of names) {
     let v = null;
-    try { v = FINDERS[n](n === 'router' ? routerValues : values); } catch { v = null; }
+    try { v = FINDERS[n](n === 'router' ? routerValues : values, syms); } catch { v = null; }
     caps[n] = v;
   }
   return { caps, missing: names.filter((n) => !caps[n]) };
@@ -76,7 +86,7 @@ export async function watchCapabilities({
   // The trigger never appeared (e.g. a settings screen at boot): still apply once so that
   // features that need no capability (alwaysOn panel) mount.
   if (!reported) {
-    onCaps({ caps: { service: null, store: null, router: null }, missing: Object.keys(FINDERS) });
+    onCaps({ caps: { service: null, store: null, router: null, cascadeSchema: null, lexical: null }, missing: Object.keys(FINDERS) });
   }
   (async () => {
     while (!isDisposed()) {
