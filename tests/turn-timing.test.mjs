@@ -136,3 +136,41 @@ test('feature: tolerates null session state and unchanged text is not rewritten'
   assert.equal(writes, 0);
   off();
 });
+
+test('feature: a later collapsible in the same turn restores the former last one', () => {
+  const t = setup({ toolToggle: true });
+  const off = turnTimingFeature.mount(t.ctx);
+  t.push(t.state);
+  assert.equal(t.a2.label.textContent, '⏱ 1m 23s');
+  // new collapsible appended to turn 0 (before the 2nd user step)
+  const trig = new El('worked-for-collapsible', '', 'button');
+  const label = trig.add(new El(null, 'Worked for 12s', 'span'));
+  trig.parent = t.root;
+  t.root.children.splice(t.root.children.indexOf(t.a2.trig) + 1, 0, trig);
+  t.tick();
+  assert.equal(t.a2.label.textContent, 'Worked for 9s');
+  assert.equal(t.a2.trig.getAttribute('title'), null);
+  assert.equal(t.a2.label.listeners.size, 0);
+  assert.equal(t.a2.label.style.cursor, '');
+  assert.equal(t.a2.label.hasAttribute('data-agy-lite-turn-timing'), false);
+  assert.equal(label.textContent, '⏱ 1m 23s');
+  assert.ok(label.listeners.get('click'));
+  off();
+  assert.equal(label.textContent, 'Worked for 12s');
+});
+
+test('feature: replaced (detached) label node record is dropped', () => {
+  const t = setup({ toolToggle: true });
+  const off = turnTimingFeature.mount(t.ctx);
+  t.push(t.state);
+  const old = t.a2.label;
+  assert.ok(old.listeners.get('click'));
+  t.a2.trig.children = [];
+  const fresh = t.a2.trig.add(new El(null, 'Worked for 9s', 'span'));
+  t.tick();
+  assert.equal(fresh.textContent, '⏱ 1m 23s');
+  assert.equal(old.listeners.size, 0);
+  assert.equal(old.hasAttribute('data-agy-lite-turn-timing'), false);
+  off();
+  assert.equal(fresh.textContent, 'Worked for 9s');
+});

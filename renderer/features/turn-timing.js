@@ -108,6 +108,12 @@ export const turnTimingFeature = {
         if (tip && trigger.getAttribute?.('title') !== tip) trigger.setAttribute?.('title', tip);
         setToggle(label, rec, toggle);
       });
+      // Drop records for labels no longer targeted (turn gained a later collapsible, or React replaced the node).
+      for (const [label, rec] of [...records]) {
+        if (seen.has(label)) continue;
+        restore(label, rec);
+        records.delete(label);
+      }
     }
 
     const unsubSession = ctx.session?.subscribe?.((s) => { state = s; apply(); });
