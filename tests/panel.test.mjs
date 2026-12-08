@@ -589,8 +589,8 @@ test('accounts page displays active account, signed-out recovering/ready account
       if (method === 'accounts.list') {
         return {
           active: {
-            email: 'diangucvvvvv@gmail.com',
-            name: 'cuong',
+            email: 'user@example.com',
+            name: 'Test User',
             planName: 'Pro',
             status: 'active',
             recoveryState: 'active',
@@ -643,8 +643,8 @@ test('accounts page displays active account, signed-out recovering/ready account
     navBy(panel, 'accounts').click();
     await tick(); await tick();
     assert.equal(title(panel), 'Accounts');
-    assert.ok(find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]'));
-    const activeCard = find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]');
+    assert.ok(find(panel, '[data-agy-lite-account-active="user@example.com"]'));
+    const activeCard = find(panel, '[data-agy-lite-account-active="user@example.com"]');
     assert.ok(find(activeCard, '[data-agy-lite-quota-pills]'));
     assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Gemini"]'));
     assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Claude"]'));

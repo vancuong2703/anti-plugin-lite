@@ -14,7 +14,7 @@ test('projectAccountRecovery predicts 100% recovery for signed-out accounts acro
   const resetWeek = new Date(t0 + 4 * DAY).toISOString();
 
   const acc = {
-    email: 'diangucvvvvv@gmail.com',
+    email: 'user@example.com',
     status: 'signed_out',
     signedOutAt: t0,
     groups: [
