@@ -424,6 +424,18 @@ test('stats: click conversation closes panel and navigates; error shown; off sta
   } finally { off.m.un(); off.m.restore(); }
 });
 
+test('stats: renders at most 10 top conversations', async () => {
+  const many = Array.from({ length: 15 }, (_, i) => ({ id: `conv-${i}`, total: (15 - i) * 1000 }));
+  const { m, panel } = statsMount(async () => ({ ...REPLY, conversations: many }));
+  try {
+    navBy(panel, 'stats').click(); await tick(); await tick();
+    const rows = walk(panel).filter((n) => 'data-agy-lite-conv' in n.attrs);
+    assert.equal(rows.length, 10);
+    assert.equal(rows[0].attrs['data-agy-lite-conv'], 'conv-0');
+    assert.equal(rows[9].attrs['data-agy-lite-conv'], 'conv-9');
+  } finally { m.un(); m.restore(); }
+});
+
 test('ui: quotaPollSeconds select and ring color controls call settings.set and disable when composerBar is off', async () => {
   const env = setup();
   const reg = { registeredKeys: () => ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'], unavailable: () => [] };

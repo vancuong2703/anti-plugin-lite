@@ -126,3 +126,18 @@ test('real child process scan matches in-process totals', async t => {
   assert.equal(r.partial, undefined);
   assert.deepEqual(r.totals, { input: 5360, output: 536, cacheRead: 1000, total: 6896, requests: 5 });
 });
+
+test('default top caps returned conversations at 10 while totaling all scanned conversations', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-stats-top10-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'conversations');
+  mkdirSync(dir);
+  for (let i = 1; i <= 12; i++) {
+    writeConversationDb(join(dir, `c${i}.db`), [{ input: i * 100, output: 0, cacheRead: 0, ms: atDay(0) }]);
+  }
+  const r = await usageStats(root, { range: 'all', now, scanner: local });
+  assert.equal(r.conversations.length, 10);
+  assert.equal(r.conversations[0].id, 'c12');
+  assert.equal(r.conversations[9].id, 'c3');
+  assert.equal(r.totals.requests, 12);
+});

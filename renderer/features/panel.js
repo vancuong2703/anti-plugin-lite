@@ -266,7 +266,7 @@ export function createPanelFeature() {
           ['Đầu vào', formatTokens(t.input)], ['Đầu ra', formatTokens(t.output)], ['Cache', formatTokens(t.cacheRead)],
           ['Tổng', formatTokens(t.total)], ['Số request', String(t.requests ?? 0)],
         ].map(([l, v], i) => rowEl(l, '', el('span', { class: 'text-secondary-foreground' }, v), { id: `st${i}` }))));
-        const convs = (d.conversations ?? []).slice(0, 20);
+        const convs = (d.conversations ?? []).slice(0, 10);
         out.push(section('Tốn nhiều token nhất', convs.length
           ? convs.map((c, i) => el('div', { 'data-agy-lite-conv': c.id, class: 'cursor-pointer hover:bg-secondary', onclick: () => { close(); navigateToConversation(ctx.caps?.router ?? null, c.id); } },
               rowEl(convTitle(c.id), '', el('span', { class: 'text-secondary-foreground' }, formatTokens(c.total)), { id: `sc${i}` })))
