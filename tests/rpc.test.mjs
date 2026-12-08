@@ -37,3 +37,66 @@ test('disabled gates everything but health/settings', async () => {
   await assert.rejects(rpc('session.stamp', { id: 'abc' }), /DISABLED/);
   await assert.rejects(rpc('nope'), /UNKNOWN_METHOD:nope/);
 });
+
+const mkDeps = () => {
+  const calls = [];
+  const rec = (n, ret) => (...a) => { calls.push([n, ...a]); return ret; };
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
+  const settings = createSettingsStore(d);
+  const deps = {
+    usageStats: rec('usage', Promise.resolve({ ok: 1 })),
+    summarizeSubagents: rec('sub', { s: 1 }),
+    searchTranscripts: rec('search', Promise.resolve({ r: 1 })),
+    exportMarkdown: rec('export', { md: 'x' }),
+  };
+  return { calls, settings, appData: d, rpc: createRpc({ settings, appData: d, deps }) };
+};
+
+test('phase 2 methods are gated when disabled', async () => {
+  const { rpc, calls } = mkDeps();
+  await rpc('settings.set', { patch: { enabled: false } });
+  for (const [m, p] of [['stats.usage', { range: 'all' }], ['subagents.stats', { ids: ['a'] }], ['search.query', { query: 'q' }], ['export.markdown', { id: 'a' }]]) {
+    await assert.rejects(rpc(m, p), /DISABLED/);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('stats.usage validates range and delegates', async () => {
+  const { rpc, calls, appData } = mkDeps();
+  for (const bad of [undefined, 'year', 7, null]) await assert.rejects(rpc('stats.usage', { range: bad }), /^Error: INVALID_PARAMS$/);
+  assert.deepEqual(await rpc('stats.usage', { range: '7d' }), { ok: 1 });
+  assert.deepEqual(calls[0], ['usage', appData, { range: '7d' }]);
+});
+
+test('subagents.stats validates ids', async () => {
+  const { rpc, calls, appData } = mkDeps();
+  const many = Array.from({ length: 65 }, (_, i) => `i${i}`);
+  for (const bad of [undefined, 'a', [], many, ['../x'], [1], ['a', '']]) await assert.rejects(rpc('subagents.stats', { ids: bad }), /^Error: INVALID_PARAMS$/);
+  assert.deepEqual(await rpc('subagents.stats', { ids: ['a', 'b-1'] }), { s: 1 });
+  assert.deepEqual(calls[0], ['sub', appData, ['a', 'b-1']]);
+  await rpc('subagents.stats', { ids: many.slice(0, 64) });
+});
+
+test('search.query validates and delegates', async () => {
+  const { rpc, calls, appData } = mkDeps();
+  for (const p of [{}, { query: '' }, { query: 5 }, { query: 'x'.repeat(201) }, { query: 'q', scope: 'bogus' }, { query: 'q', excludeIds: 'a' }])
+    await assert.rejects(rpc('search.query', p), /^Error: INVALID_PARAMS$/);
+  assert.deepEqual(await rpc('search.query', { query: 'q' }), { r: 1 });
+  assert.deepEqual(calls[0], ['search', 'q', { appData, scope: 'all', excludeIds: [], maxResults: 24 }]);
+  const ex = Array.from({ length: 600 }, (_, i) => `e${i}`);
+  ex[1] = '../bad';
+  await rpc('search.query', { query: 'x'.repeat(200), scope: 'code', excludeIds: ex });
+  const o = calls[1][2];
+  assert.equal(o.scope, 'code');
+  assert.equal(o.excludeIds.length, 499);
+  assert.ok(!o.excludeIds.includes('../bad'));
+});
+
+test('export.markdown validates and delegates', async () => {
+  const { rpc, calls, appData } = mkDeps();
+  for (const p of [{}, { id: '../x' }]) await assert.rejects(rpc('export.markdown', p), /^Error: INVALID_PARAMS$/);
+  assert.deepEqual(await rpc('export.markdown', { id: 'a', title: 't'.repeat(300) }), { md: 'x' });
+  assert.deepEqual(calls[0], ['export', appData, 'a', { title: 't'.repeat(200) }]);
+  await rpc('export.markdown', { id: 'a' });
+  assert.equal(calls[1][3].title, '');
+});

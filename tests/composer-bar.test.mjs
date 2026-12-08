@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { pickQuotaBuckets, barModel, fmtTokens } from '../renderer/features/quota.js';
-import { composerBarFeature, flexAnchor } from '../renderer/features/composer-bar.js';
+import { pickQuotaBuckets, barModel, fmtTokens, fmtCountdown, fmtPollInterval, quotaGroupsModel } from '../renderer/features/quota.js';
+import { composerBarFeature, flexAnchor, buildCss } from '../renderer/features/composer-bar.js';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/quota-summary.json', import.meta.url), 'utf8'));
 
@@ -54,14 +54,16 @@ test('barModel: context with null usedPercent is omitted', () => {
 // Minimal fake DOM for the mount test.
 function fakeNode(tag) {
   const n = {
-    tag, attrs: {}, children: [], parentNode: null, _t: '',
-    get textContent() { return this._t; },
+    nodeType: 1, tag, attrs: {}, children: [], parentNode: null, _t: '', style: {}, className: '', listeners: {},
+    get textContent() { return this._t || this.children.map((c) => (c.nodeType === 3 ? c.t : c.textContent)).join(''); },
     set textContent(v) { this._t = v; if (v === '') { for (const c of this.children) c.parentNode = null; this.children = []; } },
     get isConnected() { return !!this.parentNode; },
     get previousSibling() { return this.parentNode ? this.parentNode.children[this.parentNode.children.indexOf(this) - 1] ?? null : null; },
     get nextSibling() { return this.parentNode ? this.parentNode.children[this.parentNode.children.indexOf(this) + 1] ?? null : null; },
     setAttribute(k, v) { this.attrs[k] = String(v); },
-    append(...c) { for (const x of c) { x.parentNode?.children.splice(x.parentNode.children.indexOf(x), 1); x.parentNode = this; this.children.push(x); } },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    addEventListener(t, f) { (this.listeners[t] ??= []).push(f); },
+    append(...c) { for (const x of c) { if (x.nodeType === 3) { this.children.push(x); continue; } x.parentNode?.children.splice(x.parentNode.children.indexOf(x), 1); x.parentNode = this; this.children.push(x); } },
     insertBefore(x, ref) {
       x.parentNode?.children.splice(x.parentNode.children.indexOf(x), 1);
       x.parentNode = this;
@@ -69,6 +71,13 @@ function fakeNode(tag) {
       this.children.splice(i < 0 ? this.children.length : i, 0, x);
     },
     remove() { if (this.parentNode) { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; } },
+    contains(o) { for (let e = o; e; e = e.parentNode) if (e === this) return true; return false; },
+    closest(sel) {
+      const vals = [...sel.matchAll(/data-agy-lite-item="(\w+)"/g)].map((m) => m[1]);
+      for (let e = this; e; e = e.parentNode) if (vals.includes(e.attrs?.['data-agy-lite-item'])) return e;
+      return null;
+    },
+    getBoundingClientRect() { return { left: 120, top: 600 }; },
     classList: { contains: (c) => (n.cls ?? '').split(' ').includes(c) },
     get lastChild() { return this.children[this.children.length - 1]; },
   };
@@ -96,13 +105,14 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     const ticker = { subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
     let sessionFn;
     const session = { subscribe: (f) => { sessionFn = f; return () => { sessionFn = null; }; } };
-    let calls = 0, fail = false;
-    const service = { retrieveUserQuotaSummary: async (a) => { calls++; assert.deepEqual(a, { forceRefresh: false }); if (fail) throw new Error('x'); return fixture; } };
+    let calls = []; let fail = false;
+    const service = { retrieveUserQuotaSummary: async (a) => { calls.push(a); if (fail) throw new Error('x'); return fixture; } };
     const un = composerBarFeature.mount({ caps: { service }, ticker, session });
     const tick = async () => { for (const f of subs) f(); await new Promise((r) => setImmediate(r)); };
     const root = parent.children[1];
     assert.equal(root.attrs['data-agy-lite-root'], 'composer-bar');
     await tick();
+    assert.deepEqual(calls[0], { forceRefresh: false });
     assert.equal(root.children.length, 2); // quota5h + quotaWeek
     sessionFn({ context: { usedPercent: 50 }, latestTps: 10, totals: {} });
     assert.equal(root.children.length, 4);
@@ -111,18 +121,19 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     const p2 = fakeNode('div'); trigger.remove(); p2.append(trigger);
     await tick();
     assert.equal(p2.children[1], root);
-    // no poll for 60 s of ticks
-    const before = calls;
-    for (let i = 0; i < 28; i++) await tick();
-    assert.equal(calls, before);
+    // default 30 s = 15 ticks: 13 ticks without polling, then periodic poll with forceRefresh:true
+    const before = calls.length;
+    for (let i = 0; i < 13; i++) await tick();
+    assert.equal(calls.length, before);
     fail = true;
     await tick(); await tick();
-    assert.equal(calls, before + 1);
+    assert.equal(calls.length, before + 1);
+    assert.deepEqual(calls.at(-1), { forceRefresh: true });
     // after error: retry in 5 ticks
     for (let i = 0; i < 3; i++) await tick();
-    assert.equal(calls, before + 1);
+    assert.equal(calls.length, before + 1);
     await tick();
-    assert.equal(calls, before + 2);
+    assert.equal(calls.length, before + 2);
     un();
     assert.equal(subs.size, 0);
     assert.equal(root.parentNode, null);
@@ -204,5 +215,113 @@ test('composer-bar mount: bar is next sibling of the flex anchor; re-attach does
   } finally {
     globalThis.document = saved;
     globalThis.getComputedStyle = savedGcs;
+  }
+});
+
+test('fmtCountdown, fmtPollInterval, quotaGroupsModel, and buildCss colors', () => {
+  const base = Date.UTC(2026, 11, 8, 12, 0, 0);
+  assert.equal(fmtCountdown(new Date(base + 2 * 86400e3 + 3 * 3600e3).toISOString(), base), '2 ngày 3 giờ');
+  assert.equal(fmtCountdown(new Date(base + 90 * 60e3).toISOString(), base), '1 giờ 30 phút');
+  assert.equal(fmtCountdown(new Date(base + 5 * 60e3).toISOString(), base), '5 phút');
+  assert.equal(fmtCountdown(new Date(base - 1000).toISOString(), base), '');
+  assert.equal(fmtPollInterval(30), '30 giây');
+  assert.equal(fmtPollInterval(120), '2 phút');
+
+  const groups = quotaGroupsModel(fixture, 'Gemini 4 Neon (XHigh)', 1796729626 * 1000 - 88 * 60e3);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].name, 'Gemini Models');
+  assert.equal(groups[0].active, true);
+  assert.deepEqual(groups[0].buckets.map((b) => b.window), ['5h', 'weekly']);
+  assert.equal(groups[0].buckets[0].percent, 89);
+  assert.equal(groups[0].buckets[0].countdown, '1 giờ 28 phút');
+  assert.equal(groups[1].active, false);
+
+  const defCss = buildCss();
+  assert.match(defCss, /quota5h.*#22c55e/);
+  assert.match(defCss, /quotaWeek.*#22c55e/);
+  assert.match(defCss, /context.*#22c55e/);
+  const custom = buildCss({ quota5hColor: '#3b82f6', quotaWeekColor: 'bad', contextColor: '#a855f7' });
+  assert.match(custom, /quota5h.*#3b82f6/);
+  assert.match(custom, /quotaWeek.*#22c55e/);
+  assert.match(custom, /context.*#a855f7/);
+});
+
+test('custom quotaPollSeconds and interactive quota popover open, refresh, close', async () => {
+  const head = fakeNode('head');
+  const body = fakeNode('body');
+  const parent = fakeNode('div');
+  const trigger = fakeNode('button');
+  trigger.textContent = 'Gemini 4 Neon (XHigh)';
+  parent.append(trigger);
+  body.append(parent);
+  const docListeners = new Map();
+  const doc = {
+    head, documentElement: head, body,
+    createElement: fakeNode, createElementNS: (_, t) => fakeNode(t), createTextNode: (t) => ({ nodeType: 3, t }),
+    getElementById: () => null,
+    querySelector: () => trigger,
+    addEventListener: (t, f) => docListeners.set(t, f),
+    removeEventListener: (t, f) => { if (docListeners.get(t) === f) docListeners.delete(t); },
+  };
+  const saved = globalThis.document;
+  const savedGcs = globalThis.getComputedStyle;
+  const savedH = globalThis.innerHeight;
+  globalThis.document = doc;
+  globalThis.getComputedStyle = () => ({ display: 'flex' });
+  globalThis.innerHeight = 800;
+  try {
+    const subs = new Set();
+    const ticker = { subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
+    const session = { subscribe: () => () => {} };
+    const calls = [];
+    const service = { retrieveUserQuotaSummary: async (a) => { calls.push(a); return fixture; } };
+    const un = composerBarFeature.mount({
+      caps: { service }, ticker, session,
+      settings: { quotaPollSeconds: 60, quota5hColor: '#22c55e', quotaWeekColor: '#3b82f6', contextColor: '#22c55e' },
+    });
+    const tick = async () => { for (const f of subs) f(); await new Promise((r) => setImmediate(r)); };
+    await tick();
+    // 60s = 30 ticks -> 28 more ticks should not poll yet
+    for (let i = 0; i < 28; i++) await tick();
+    assert.equal(calls.length, 1);
+    await tick(); await tick();
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1], { forceRefresh: true });
+
+    const root = parent.children[1];
+    const q5h = root.children.find((c) => c.attrs['data-agy-lite-item'] === 'quota5h');
+    docListeners.get('click')({ target: q5h.children[1] });
+    const pop = () => body.children.find((c) => c.attrs['data-agy-lite-popover'] === 'quota');
+    assert.ok(pop());
+    const txt = pop().textContent;
+    assert.match(txt, /Hạn mức sử dụng/);
+    assert.match(txt, /Gemini Models/);
+    assert.match(txt, /Claude and GPT models/);
+    assert.match(txt, /89%/);
+    assert.match(txt, /68%/);
+    assert.match(txt, /Tự động cập nhật mỗi 60 giây|Tự động cập nhật mỗi 1 phút/);
+
+    // click refresh inside popover
+    const findAll = (n, out = []) => { for (const c of n.children ?? []) { if (c.nodeType === 1) { out.push(c); findAll(c, out); } } return out; };
+    const refreshBtn = findAll(pop()).find((n) => 'data-agy-lite-quota-refresh' in n.attrs);
+    refreshBtn.listeners.click[0]({});
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[2], { forceRefresh: true });
+
+    // Escape closes
+    docListeners.get('keydown')({ key: 'Escape' });
+    assert.equal(pop(), undefined);
+    // re-open and close on outside click
+    docListeners.get('click')({ target: q5h });
+    assert.ok(pop());
+    docListeners.get('click')({ target: fakeNode('div') });
+    assert.equal(pop(), undefined);
+    un();
+    assert.equal(docListeners.size, 0);
+  } finally {
+    globalThis.document = saved;
+    globalThis.getComputedStyle = savedGcs;
+    globalThis.innerHeight = savedH;
   }
 });

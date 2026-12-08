@@ -236,19 +236,19 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', () => {
+test('ui page shows exactly the 10 Giao diện rows; import shows placeholder', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    assert.deepEqual(rowKeys(panel), ['composerBar', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
+    assert.deepEqual(rowKeys(panel), ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor', 'outline', 'vietnamese', 'turnTiming', 'toolToggle', 'compact']);
     assert.equal(title(panel), 'Giao diện');
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
     assert.match(panel.textContent, /\(chưa có\)/);
-    navBy(panel, 'stats').click();
+    navBy(panel, 'import').click();
     assert.match(panel.textContent, /Sẽ có ở bản tiếp theo\./);
     assert.deepEqual(rowKeys(panel), []);
   } finally { m.un(); m.restore(); }
@@ -321,7 +321,7 @@ test('search ignores diacritics, shows empty state, clears back; input node is k
     type('');
     assert.equal(find(panel, '[data-agy-lite-search]'), input);
     assert.equal(title(panel), 'Giao diện');
-    assert.equal(rowKeys(panel).length, 6);
+    assert.equal(rowKeys(panel).length, 10);
   } finally { m.un(); m.restore(); }
 });
 
@@ -352,4 +352,152 @@ test('path change closes the dialog; entry click still toggles', () => {
     for (const f of m.subs) f();
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
   } finally { m.un(); m.restore(); globalThis.location = saved; }
+});
+
+// ---- stats page ----
+const REPLY = { range: '7d', totals: { input: 1500, output: 2500, cacheRead: 100, total: 4100, requests: 7 }, conversations: [{ id: 'abcdef123456', total: 3000 }, { id: 'zzz', total: 1000 }], scanned: 5, cached: 1 };
+const deferred = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+
+function statsMount(call, over = {}) {
+  const env = setup();
+  const calls = [];
+  const nav = [];
+  const rpc = { call: (m, a) => { calls.push([m, a]); return call(m, a); } };
+  const store = { getState: () => ({ trajectorySummaries: { summaries: { abcdef123456: { summary: 'Hello conv' } } } }) };
+  const m = mountPanel(env, { rpc, settings: { enabled: true, tokenStats: true }, caps: { store, router: { navigate: async (a) => { nav.push(a); } } }, ...over });
+  env.settingsBtn.previousSibling.click();
+  const panel = find(env.body, '[data-agy-lite-panel]');
+  return { env, m, calls, nav, panel };
+}
+const rangeBtn = (panel, v) => find(panel, `[data-agy-lite-range="${v}"]`);
+
+test('stats: range row, default 7d, loading then totals and footer', async () => {
+  const d = deferred();
+  const { m, calls, panel } = statsMount(() => d.p);
+  try {
+    navBy(panel, 'stats').click();
+    assert.deepEqual(calls, [['stats.usage', { range: '7d' }]]);
+    assert.match(panel.textContent, /Đang quét…/);
+    assert.deepEqual(['today', '7d', 'all'].map((v) => rangeBtn(panel, v).textContent), ['Hôm nay', '7 ngày', 'Tất cả']);
+    assert.match(rangeBtn(panel, '7d').className, /bg-secondary text-foreground/);
+    assert.match(rangeBtn(panel, 'all').className, /text-muted-foreground/);
+    d.res(REPLY); await tick(); await tick();
+    const t = panel.textContent;
+    for (const x of ['Tổng', 'Đầu vào', 'Đầu ra', 'Cache', 'Số request', 'Tốn nhiều token nhất', 'Hello conv', 'zzz', 'Đã quét 5 hội thoại', '1.5K', '4.1K']) assert.ok(t.includes(x), x);
+    assert.doesNotMatch(t, /Đang quét/);
+  } finally { m.un(); m.restore(); }
+});
+
+test('stats: changing range calls rpc and ignores stale reply', async () => {
+  const ds = [deferred(), deferred()];
+  let i = 0;
+  const { m, calls, panel } = statsMount(() => ds[i++].p);
+  try {
+    navBy(panel, 'stats').click();
+    rangeBtn(panel, 'all').click();
+    assert.deepEqual(calls.map((c) => c[1].range), ['7d', 'all']);
+    ds[1].res({ ...REPLY, scanned: 9 }); await tick(); await tick();
+    ds[0].res({ ...REPLY, scanned: 1 }); await tick(); await tick();
+    assert.match(panel.textContent, /Đã quét 9 hội thoại/);
+    assert.match(rangeBtn(panel, 'all').className, /bg-secondary text-foreground/);
+  } finally { m.un(); m.restore(); }
+});
+
+test('stats: click conversation closes panel and navigates; error shown; off state skips rpc', async () => {
+  const { m, nav, panel, env } = statsMount(async () => REPLY);
+  try {
+    navBy(panel, 'stats').click(); await tick(); await tick();
+    find(panel, '[data-agy-lite-conv="abcdef123456"]').click(); await tick();
+    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+    assert.deepEqual(nav, [{ to: '/c/$cascadeId', params: { cascadeId: 'abcdef123456' } }]);
+  } finally { m.un(); m.restore(); }
+  const e = statsMount(async () => { throw new Error('boom'); });
+  try {
+    navBy(e.panel, 'stats').click(); await tick(); await tick();
+    assert.match(e.panel.textContent, /Lỗi: boom/);
+  } finally { e.m.un(); e.m.restore(); }
+  const off = statsMount(async () => REPLY, { settings: { enabled: true, tokenStats: false } });
+  try {
+    navBy(off.panel, 'stats').click(); await tick();
+    assert.match(off.panel.textContent, /Thống kê token đang tắt\./);
+    assert.deepEqual(off.calls, []);
+  } finally { off.m.un(); off.m.restore(); }
+});
+
+test('ui: quotaPollSeconds select and ring color controls call settings.set and disable when composerBar is off', async () => {
+  const env = setup();
+  const reg = { registeredKeys: () => ['composerBar', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'], unavailable: () => [] };
+  let cur = { enabled: true, composerBar: true, quotaPollSeconds: 30, quota5hColor: '#22c55e', quotaWeekColor: '#22c55e', contextColor: '#22c55e' };
+  const rpc = { call: async (m, a) => { env.last = [m, a]; cur = { ...cur, ...a.patch }; return cur; } };
+  const m = mountPanel(env, { registry: reg, rpc, settings: cur });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    const pollTrigger = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
+    assert.equal(pollTrigger.attrs.role, 'combobox');
+    assert.equal('disabled' in pollTrigger.attrs, false);
+    assert.match(pollTrigger.textContent, /30 giây/);
+    pollTrigger.click();
+    const popup = find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]');
+    assert.ok(popup);
+    assert.equal(pollTrigger.attrs['aria-expanded'], 'true');
+    const opts = walk(popup).filter((n) => n.attrs.role === 'option');
+    assert.equal(opts.length, 6);
+    const opt30 = find(popup, '[data-agy-lite-option="30"]');
+    const opt60 = find(popup, '[data-agy-lite-option="60"]');
+    assert.equal(opt30.attrs['aria-selected'], 'true');
+    assert.ok(walk(opt30).find((n) => n.attrs.d?.startsWith('M382-240')));
+    assert.equal(walk(opt60).find((n) => n.attrs.d?.startsWith('M382-240')), undefined);
+    assert.match(opt60.textContent, /Cập nhật mỗi phút/);
+
+    opt60.click();
+    await tick();
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+    assert.deepEqual(env.last, ['settings.set', { patch: { quotaPollSeconds: 60 } }]);
+    assert.match(find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').textContent, /60 giây/);
+
+    // Escape closes only the open dropdown first, then second Escape closes the panel
+    find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').click();
+    assert.ok(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'));
+    for (const f of [...(env.docListeners.keydown ?? [])]) f({ key: 'Escape' });
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
+
+    // Outside click closes dropdown
+    find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').click();
+    assert.ok(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'));
+    for (const f of [...(env.docListeners.click ?? [])]) f({ target: env.body });
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+
+    const colorInput = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    assert.equal(colorInput.attrs.type, 'color');
+    const presetBlue = find(colorInput.parentNode, '[data-agy-lite-color-preset="#3b82f6"]');
+    presetBlue.click();
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { quota5hColor: '#3b82f6' } }]);
+
+    const colorInput2 = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    colorInput2.listeners.change[0]({ target: { value: '#10b981' } });
+    await tick();
+    assert.deepEqual(env.last, ['settings.set', { patch: { quota5hColor: '#10b981' } }]);
+  } finally { m.un(); m.restore(); }
+
+  const envOff = setup();
+  const mOff = mountPanel(envOff, {
+    registry: reg,
+    settings: { enabled: true, composerBar: false, quotaPollSeconds: 30, quota5hColor: '#22c55e' },
+  });
+  try {
+    envOff.settingsBtn.previousSibling.click();
+    const panel = find(envOff.body, '[data-agy-lite-panel]');
+    navBy(panel, 'ui').click();
+    const disabledTrigger = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
+    assert.ok('disabled' in disabledTrigger.attrs);
+    disabledTrigger.click();
+    assert.equal(find(envOff.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+    const cIn = find(panel, '[data-agy-lite-setting="quota5hColor"]');
+    assert.ok('disabled' in cIn.attrs);
+    assert.ok('disabled' in find(cIn.parentNode, '[data-agy-lite-color-preset="#3b82f6"]').attrs);
+  } finally { mOff.un(); mOff.restore(); }
 });

@@ -3,6 +3,19 @@ import { fileURLToPath } from 'node:url';
 import { readDevToolsPort, isHubTarget, connectCdp } from '../lib/cdp.mjs';
 import { agyPaths } from '../lib/paths.mjs';
 
+export const EXPECTED_MOUNTED = [
+  'panel',
+  'compact',
+  'outline',
+  'i18n-vi',
+  'composer-bar',
+  'unread-badge',
+  'turn-timing',
+  'context-popover',
+  'search-enhancer',
+  'export-menu',
+];
+
 export const VERIFY_EXPRESSION = `(() => {
   const a = globalThis.__agyLite;
   return {
@@ -30,6 +43,7 @@ async function main() {
       if (v?.attached) { result = v; break; }
     } catch { /* try next target */ } finally { cdp.close(); }
   }
+  result.missingExpected = EXPECTED_MOUNTED.filter((id) => !result.mounted.includes(id));
   console.log(JSON.stringify(result, null, 2));
   return result.attached ? 0 : 1;
 }

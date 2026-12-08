@@ -20,7 +20,7 @@ export async function boot() {
     ticker,
     getId: () => currentConversationId(globalThis.location?.pathname),
   });
-  let caps = { service: null, store: null };
+  const caps = { service: null, store: null, router: null };
   const registry = createFeatureRegistry({ get caps() { return caps; } });
   for (const f of FEATURES) registry.register(f);
 
@@ -59,7 +59,7 @@ export async function boot() {
   watchCapabilities({
     isDisposed: () => disposed,
     onCaps: (r) => {
-      caps = r.caps;
+      Object.assign(caps, r.caps);
       registry.apply(settings, makeCtx());
     },
   });

@@ -15,7 +15,7 @@ export function createFeatureRegistry(opts) {
   }
 
   function extraSig(f, s) {
-    return JSON.stringify((f.extraSettingKeys ?? []).map((k) => !!s?.[k]));
+    return JSON.stringify((f.extraSettingKeys ?? []).map((k) => s?.[k] ?? null));
   }
 
   function unmountEntry(e) {

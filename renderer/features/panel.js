@@ -1,5 +1,8 @@
 import { el, svgEl, injectStyle } from '../core/dom.js';
+import { createSelectController } from '../core/select.js';
 import { SETTINGS_UI } from '../settings-ui.js';
+import { formatTokens } from '../core/format.js';
+import { navigateToConversation } from '../core/navigate.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -33,7 +36,6 @@ const C = {
   row: 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
   sw: 'relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out shrink-0 h-6 w-11',
   knob: 'inline-block rounded-full bg-white transition-transform duration-200 ease-in-out shadow-sm h-4 w-4',
-  select: 'agy-select-trigger appearance-none px-2 py-1 bg-secondary text-secondary-foreground hover:text-foreground rounded-md border-none cursor-pointer min-w-[140px]',
   btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:text-foreground border-none h-7 text-base rounded-md gap-1.5 px-2.5',
 };
 
@@ -68,6 +70,9 @@ const PAGES = {
   import: ['Nhập hội thoại', 'Nhập hội thoại từ Claude Code và ChatGPT.'],
 };
 
+const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['all', 'Tất cả']];
+const COLOR_PRESETS = [['#22c55e', 'Xanh lá'], ['#3b82f6', 'Xanh dương'], ['#a855f7', 'Tím'], ['#eab308', 'Vàng'], ['#ef4444', 'Đỏ'], ['#71717a', 'Xám']];
+
 const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
 export function createPanelFeature() {
@@ -88,6 +93,10 @@ export function createPanelFeature() {
       let error = '';
       let onKey = null;
       let openPath = null;
+      let statsRange = '7d';
+      let stats = { status: 'idle', data: null, err: '' };
+      let statsSeq = 0;
+      const selectCtl = createSelectController();
       const removeStyle = injectStyle('panel', CSS);
 
       const syncEntry = () => {
@@ -163,6 +172,32 @@ export function createPanelFeature() {
           ctl ? el('div', { class: 'shrink-0' }, typeof ctl === 'function' ? ctl(labelId, desc ? descId : undefined) : ctl) : null);
       }
 
+      function colorCtl(s, off, labelId, descId) {
+        const raw = settings[s.key];
+        const cur = typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw) ? raw.toLowerCase() : '#22c55e';
+        return el('div', { class: 'flex items-center gap-1.5' },
+          ...COLOR_PRESETS.map(([hex, name]) => el('button', {
+            type: 'button',
+            'data-agy-lite-color-preset': hex,
+            title: name,
+            'aria-label': name,
+            disabled: off,
+            class: `h-4 w-4 rounded-full border transition-transform ${cur === hex ? 'border-foreground scale-110' : 'border-border'} ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`,
+            style: `background:${hex}`,
+            onclick: () => { if (!off) change({ [s.key]: hex }); },
+          })),
+          el('input', {
+            type: 'color',
+            value: cur,
+            'data-agy-lite-setting': s.key,
+            'aria-labelledby': labelId,
+            'aria-describedby': descId,
+            disabled: off,
+            class: `h-7 w-9 rounded-md border border-border bg-secondary p-0.5 ${off ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`,
+            onchange: (ev) => { if (!off) change({ [s.key]: String(ev.target.value || '').toLowerCase() }); },
+          }));
+      }
+
       function settingRow(s) {
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
@@ -170,12 +205,18 @@ export function createPanelFeature() {
         const dep = s.dependsOn && !settings[s.dependsOn];
         const off = !on || missing || dep;
         const ctl = (labelId, descId) => (s.kind === 'select'
-          ? el('span', { class: 'relative inline-flex items-center' },
-              el('select', { class: `${C.select} pr-6`, 'data-agy-lite-setting': s.key, 'aria-labelledby': labelId, 'aria-describedby': descId, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
-                s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t))),
-              svgEl('svg', { xmlns: 'http://www.w3.org/2000/svg', width: '16', height: '16', viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true', class: 'absolute right-2 w-3 h-3 shrink-0 opacity-70 pointer-events-none text-secondary-foreground' },
-                svgEl('path', { d: 'M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z' })))
-          : switchCtl(s, off, labelId, descId));
+          ? selectCtl.renderTrigger({
+              key: s.key,
+              value: settings[s.key],
+              options: s.options,
+              disabled: off,
+              labelId,
+              descId,
+              onSelect: (val) => change({ [s.key]: val }),
+            })
+          : s.kind === 'color'
+            ? colorCtl(s, off, labelId, descId)
+            : switchCtl(s, off, labelId, descId));
         return rowEl(s.label + (missing ? ' (chưa có)' : ''), s.description, ctl, { off, id: s.key });
       }
 
@@ -186,8 +227,57 @@ export function createPanelFeature() {
       const textRow = (t, i) => rowEl(t, '', null, { id: `t${i}` });
       const muted = (t) => el('div', { class: 'text-muted-foreground' }, t);
 
+      function loadStats() {
+        const seq = ++statsSeq;
+        if (!settings.tokenStats) { stats = { status: 'idle', data: null, err: '' }; return; }
+        stats = { status: 'loading', data: null, err: '' };
+        const range = statsRange;
+        let req;
+        try { req = Promise.resolve(rpc.call('stats.usage', { range })); } catch (e) { req = Promise.reject(e); }
+        req.then((data) => {
+          if (seq !== statsSeq) return;
+          stats = { status: 'done', data, err: '' };
+          render();
+        }, (e) => {
+          if (seq !== statsSeq) return;
+          stats = { status: 'error', data: null, err: String(e?.message ?? e) };
+          render();
+        });
+      }
+
+      function convTitle(id) {
+        let s;
+        try { s = ctx.caps?.store?.getState?.()?.trajectorySummaries?.summaries?.[id]; } catch { /* no store */ }
+        return s?.summary || s?.annotations?.title || id.slice(0, 8);
+      }
+
+      function statsBody() {
+        if (!settings.tokenStats) return [muted('Thống kê token đang tắt.')];
+        const picker = el('div', { class: 'flex items-center gap-1', 'data-agy-lite-ranges': true },
+          RANGES.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
+            class: `px-2.5 py-1 rounded-md text-sm cursor-pointer border-none ${v === statsRange ? 'bg-secondary text-foreground' : 'bg-transparent text-muted-foreground hover:text-foreground'}`,
+            onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
+        const out = [picker];
+        if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted('Đang quét…')); return out; }
+        if (stats.status === 'error') { out.push(muted(`Lỗi: ${stats.err}`)); return out; }
+        const d = stats.data ?? {};
+        const t = d.totals ?? {};
+        out.push(section('Tổng', [
+          ['Đầu vào', formatTokens(t.input)], ['Đầu ra', formatTokens(t.output)], ['Cache', formatTokens(t.cacheRead)],
+          ['Tổng', formatTokens(t.total)], ['Số request', String(t.requests ?? 0)],
+        ].map(([l, v], i) => rowEl(l, '', el('span', { class: 'text-secondary-foreground' }, v), { id: `st${i}` }))));
+        const convs = (d.conversations ?? []).slice(0, 20);
+        out.push(section('Tốn nhiều token nhất', convs.length
+          ? convs.map((c, i) => el('div', { 'data-agy-lite-conv': c.id, class: 'cursor-pointer hover:bg-secondary', onclick: () => { close(); navigateToConversation(ctx.caps?.router ?? null, c.id); } },
+              rowEl(convTitle(c.id), '', el('span', { class: 'text-secondary-foreground' }, formatTokens(c.total)), { id: `sc${i}` })))
+          : [textRow('Không có.', 0)]));
+        out.push(el('div', { class: 'text-sm text-muted-foreground' }, `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}`));
+        return out;
+      }
+
       function pageBody() {
         const def = PAGES[page];
+        if (page === 'stats') return statsBody();
         if (page === 'general') {
           const on = !!settings.enabled;
           const version = ctx.version ?? globalThis.__agyLite?.version;
@@ -220,7 +310,7 @@ export function createPanelFeature() {
         const sel = id === page;
         const n = el('div', { class: 'relative group/nav-item mx-2' },
           el('button', { type: 'button', 'data-agy-lite-nav': id, 'aria-current': sel ? 'page' : null, class: sel ? C.navSel : C.navUns,
-            onclick: () => { page = id; query = ''; searchEl.value = ''; render(); } },
+            onclick: () => { page = id; query = ''; searchEl.value = ''; if (id === 'stats') loadStats(); render(); } },
           el('span', { class: sel ? C.navSelSpan : C.navUnsSpan }, label)));
         return n;
       }
@@ -239,6 +329,7 @@ export function createPanelFeature() {
 
       function render() {
         if (!overlay) return;
+        selectCtl.close();
         renderNav();
         const searching = query.trim() !== '';
         const [title, sub] = searching ? ['Kết quả tìm kiếm', ''] : PAGES[page];
@@ -253,8 +344,10 @@ export function createPanelFeature() {
       }
 
       function close() {
+        selectCtl.close();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
+        statsSeq++;
         overlay?.remove();
         overlay = null;
         contentEl = null;
@@ -296,7 +389,11 @@ export function createPanelFeature() {
           body);
         overlay = el('div', { class: C.backdrop, style: 'app-region: no-drag;', 'data-agy-lite-panel': true, onclick: (ev) => { if (ev.target === overlay) close(); } }, dialog);
         openPath = pathname();
-        onKey = (ev) => { if (ev.key === 'Escape') close(); };
+        onKey = (ev) => {
+          if (ev.key !== 'Escape') return;
+          if (selectCtl.close()) { ev.stopPropagation?.(); return; }
+          close();
+        };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);
         render();
