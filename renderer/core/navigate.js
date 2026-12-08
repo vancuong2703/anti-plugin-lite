@@ -39,9 +39,14 @@ export function jumpToTurn({ stepIndexStart, turnNumber } = {}, doc = globalThis
 const DELAYS = [0, 150, 450, 1000];
 const EXPIRE_MS = 8000;
 
-export async function jumpAfterNavigate(hit, { router, doc = globalThis.document, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function jumpAfterNavigate(hit, {
+  router,
+  doc = globalThis.document,
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  getPath = () => doc?.location?.pathname ?? globalThis.location?.pathname,
+} = {}) {
   const id = hit?.conversationId;
-  if (id && currentConversationId(doc?.location?.pathname ?? globalThis.location?.pathname) !== id) {
+  if (id && currentConversationId(getPath()) !== id) {
     await navigateToConversation(router, id);
   }
   let elapsed = 0;
@@ -49,6 +54,8 @@ export async function jumpAfterNavigate(hit, { router, doc = globalThis.document
     const at = i < DELAYS.length ? DELAYS[i] : elapsed + 1000;
     if (at > elapsed) await sleep(at - elapsed);
     elapsed = at;
+    // Never jump in the previous conversation's DOM while the router is still switching.
+    if (id && currentConversationId(getPath()) !== id) continue;
     if (jumpToTurn(hit, doc)) return true;
   }
   return false;

@@ -63,3 +63,16 @@ test('jumpAfterNavigate navigates when on another conversation and expires', asy
   assert.equal(nav.length, 1);
   assert.equal(sleeps.reduce((a, b) => a + b, 0), 8000);
 });
+
+test('jumpAfterNavigate does not jump in stale DOM until the path is the target', async () => {
+  let path = '/c/old';
+  let scrolled = 0;
+  const doc = { querySelector: () => null, querySelectorAll: () => [{ scrollIntoView() { scrolled++; } }] };
+  let sleeps = 0;
+  const ok = await jumpAfterNavigate({ conversationId: 'abc', turnNumber: 1 }, {
+    router: { navigate: async () => {} }, doc, getPath: () => path,
+    sleep: async () => { if (++sleeps === 2) { assert.equal(scrolled, 0); path = '/c/abc'; } },
+  });
+  assert.equal(ok, true);
+  assert.equal(scrolled, 1);
+});
