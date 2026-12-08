@@ -1,0 +1,184 @@
+// Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-client.js (configureRequest, setStageUpdates)
+import { currentConversationId } from '../core/conversation.js';
+
+export const STAGE_UPDATE_RULE = 'During this task, communicate brief visible progress updates in the user-facing response alongside tool calls. Before the first substantial tool action, write one concise sentence explaining the immediate next action and its purpose. After a meaningful finding, change of direction, or a few execution steps, write one or two concise sentences stating the result and next action. These are intermediate updates, not final answers: continue executing the task after each update. Do not narrate every command. Do not put updates only in private thinking, tool summaries, task artifacts, or notify_user. Use the user language. Never invent progress or expose private reasoning.';
+
+export const EFFICIENT_IO_RULE = 'Reduce unnecessary model round trips while respecting the task and platform permissions. Locate relevant files and symbols with available purpose-built search tools first; otherwise prefer rg when available, respect ignore rules, and use commands appropriate to the operating system. Batch already-known, independent searches and file reads in the same tool round when supported. Keep dependent operations sequential and honor any user-requested sequence. Read sufficient surrounding code once; read small relevant files whole and bounded regions of large files. Reuse unchanged information. Prefer focused edits that preserve unrelated work. Run the checks appropriate to the change and avoid redundant checks after they pass. Report meaningful milestones rather than narrating every command. Lead the final response with the result; keep detail proportional to the task and honor explicit requests for detailed explanations. Do not assume any fixed command allowlist or promised performance gain.';
+
+const VALID_LIMITS = new Set([256000, 500000, 1000000]);
+const SECTION_NAMES = ['agy_lite_stage_updates', 'agy_lite_efficient_io'];
+
+function isAutoCommitEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  return entry.trajectoryType === 23
+    || entry.trajectoryMetadata?.trajectoryType === 23
+    || entry.metadata?.trajectoryType === 23;
+}
+
+export function isAutoCommitRequest(payload, store) {
+  if (isAutoCommitEntry(payload)) return true;
+  const cid = payload?.cascadeId || payload?.conversationId;
+  if (!cid || !store) return false;
+  try {
+    const summary = store.getState?.()?.trajectorySummaries?.summaries?.[cid];
+    return isAutoCommitEntry(summary);
+  } catch {
+    return false;
+  }
+}
+
+export function configureRequest(base, opts, schema) {
+  try {
+    const { stageUpdates = false, efficientIO = false, contextLimit = 0 } = opts ?? {};
+    const limit = VALID_LIMITS.has(contextLimit) ? contextLimit : 0;
+    if (!stageUpdates && !efficientIO && !limit) return base;
+    const { I, tc, Wb } = schema ?? {};
+    if (!I?.CascadeConfigSchema || typeof tc !== 'function' || typeof Wb !== 'function') return base;
+
+    const config = tc(I.CascadeConfigSchema, base ?? Wb(I.CascadeConfigSchema, {}));
+    if (limit > 0 && I.CheckpointConfigSchema) {
+      config.checkpointConfig = Wb(I.CheckpointConfigSchema, {
+        ...config.checkpointConfig,
+        maxTokenLimit: limit,
+        tokenThreshold: limit,
+      });
+    }
+    if (stageUpdates && I.CascadePlannerConfigSchema) {
+      config.plannerConfig ||= Wb(I.CascadePlannerConfigSchema, {});
+      config.plannerConfig.noToolExplanation = false;
+      config.plannerConfig.noToolSummary = false;
+    }
+    if ((stageUpdates || efficientIO) && I.CascadePlannerConfigSchema && I.PromptSectionCustomizationConfigSchema && I.PromptSectionSchema) {
+      config.plannerConfig ||= Wb(I.CascadePlannerConfigSchema, {});
+      const prompts = config.plannerConfig.promptSectionCustomizationConfig
+        || Wb(I.PromptSectionCustomizationConfigSchema, {});
+      const kept = (prompts.appendPromptSections || []).filter((p) => !SECTION_NAMES.includes(p?.title));
+      prompts.appendPromptSections = [
+        ...kept,
+        ...(stageUpdates ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[0], content: STAGE_UPDATE_RULE })] : []),
+        ...(efficientIO ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[1], content: EFFICIENT_IO_RULE })] : []),
+      ];
+      config.plannerConfig.promptSectionCustomizationConfig = prompts;
+    }
+    return config;
+  } catch {
+    return base;
+  }
+}
+
+const isPlannerUpdate = (g) => Boolean(
+  g && g.type === 'step'
+  && g.step?.step?.case === 'plannerResponse'
+  && g.step.step.value?.response?.trim(),
+);
+
+export function transformStageSegment(result, arg0, { stageUpdates = false, isAutoCommit = false } = {}) {
+  if (!stageUpdates || isAutoCommit || result?.body?.type !== 'collapsible') return result;
+  const leading = Array.isArray(result.leadingSteps) ? result.leadingSteps : [];
+  const updates = leading.filter(isPlannerUpdate);
+  const groups = Array.isArray(result.body.content?.groups) ? result.body.content.groups : [];
+  if (!updates.length && !groups.some(isPlannerUpdate)) return result;
+  const active = Boolean(result.body.isActive || (arg0?.isRunning && arg0?.isLastTurn && arg0?.segment?.isLatest));
+  if (active) {
+    return { ...result, body: { type: 'inline', content: result.body.content } };
+  }
+  return {
+    ...result,
+    leadingSteps: leading.filter((g) => !isPlannerUpdate(g)),
+    body: {
+      ...result.body,
+      defaultExpanded: false,
+      isActive: false,
+      triggerVisible: true,
+      content: { ...result.body.content, groups: [...updates, ...groups] },
+    },
+  };
+}
+
+function isWritable(obj, prop) {
+  try {
+    const d = Object.getOwnPropertyDescriptor(obj, prop);
+    return !d || Boolean(d.writable || d.configurable);
+  } catch {
+    return false;
+  }
+}
+
+export const requestConfigFeature = {
+  id: 'request-config',
+  settingKey: null,
+  extraSettingKeys: ['stageUpdates', 'efficientIO', 'contextLimit'],
+  requires: ['service', 'cascadeSchema'],
+  mount(ctx) {
+    const { settings = {}, caps = {} } = ctx;
+    const opts = {
+      stageUpdates: Boolean(settings.stageUpdates),
+      efficientIO: Boolean(settings.efficientIO),
+      contextLimit: VALID_LIMITS.has(settings.contextLimit) ? settings.contextLimit : 0,
+    };
+    const active = opts.stageUpdates || opts.efficientIO || opts.contextLimit > 0;
+    if (!active) return () => {};
+
+    const schema = caps.cascadeSchema;
+    const service = caps.service;
+    const scope = ctx.scope ?? globalThis;
+    const restorers = [];
+
+    // 1. Wrap CascadeConfig resolver on globalThis
+    const { resolveName, segmentName, I, Wb } = schema;
+    if (resolveName && typeof scope[resolveName] === 'function' && isWritable(scope, resolveName)) {
+      const origResolve = scope[resolveName];
+      const wrappedResolve = function (...args) {
+        const res = origResolve.apply(this, args);
+        if (args.some((a) => isAutoCommitRequest(a, caps.store))) return res;
+        return configureRequest(res, opts, schema);
+      };
+      scope[resolveName] = wrappedResolve;
+      restorers.push(() => { if (scope[resolveName] === wrappedResolve) scope[resolveName] = origResolve; });
+    }
+
+    // 2. Wrap service.sendUserCascadeMessage
+    if (service && typeof service.sendUserCascadeMessage === 'function') {
+      const origSend = service.sendUserCascadeMessage;
+      const wrappedSend = function (payload, ...rest) {
+        try {
+          if (payload && !isAutoCommitRequest(payload, caps.store)) {
+            const base = payload.cascadeConfig
+              ? payload.cascadeConfig
+              : (I?.CascadeConfigSchema && typeof Wb === 'function' ? Wb(I.CascadeConfigSchema, {}) : null);
+            if (base) {
+              const nextConfig = configureRequest(base, opts, schema);
+              return origSend.call(this, { ...payload, cascadeConfig: nextConfig }, ...rest);
+            }
+          }
+        } catch { /* fall through to original payload untouched */ }
+        return origSend.call(this, payload, ...rest);
+      };
+      service.sendUserCascadeMessage = wrappedSend;
+      restorers.push(() => { if (service.sendUserCascadeMessage === wrappedSend) service.sendUserCascadeMessage = origSend; });
+    }
+
+    // 3. Wrap turn segment renderer for inline stage updates while running
+    if (opts.stageUpdates && segmentName && typeof scope[segmentName] === 'function' && isWritable(scope, segmentName)) {
+      const origSegment = scope[segmentName];
+      const wrappedSegment = function (...args) {
+        const res = origSegment.apply(this, args);
+        try {
+          const cid = currentConversationId(globalThis.location?.pathname);
+          const auto = isAutoCommitRequest(args[0], caps.store) || (cid ? isAutoCommitRequest({ cascadeId: cid }, caps.store) : false);
+          return transformStageSegment(res, args[0], { stageUpdates: true, isAutoCommit: auto });
+        } catch {
+          return res;
+        }
+      };
+      scope[segmentName] = wrappedSegment;
+      restorers.push(() => { if (scope[segmentName] === wrappedSegment) scope[segmentName] = origSegment; });
+    }
+
+    return () => {
+      for (const fn of restorers.reverse()) {
+        try { fn(); } catch { /* ignore */ }
+      }
+    };
+  },
+};
