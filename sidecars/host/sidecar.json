@@ -1,0 +1,8 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Agy Lite",
+  "description": "Bản rút gọn, nhẹ RAM của Agy Powertools.",
+  "has_web_ui": false
+}

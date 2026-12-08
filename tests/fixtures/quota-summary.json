@@ -1,0 +1,89 @@
+{
+  "$typeName": "<redacted>",
+  "response": {
+    "$typeName": "<redacted>",
+    "buckets": [],
+    "groups": [
+      {
+        "$typeName": "<redacted>",
+        "displayName": "Gemini Models",
+        "description": "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)",
+        "buckets": [
+          {
+            "$typeName": "<redacted>",
+            "bucketId": "gemini-weekly",
+            "displayName": "Weekly Limit Remaining",
+            "description": "You have used some of your weekly limit, it will fully refresh in 5 days, 18 hours.",
+            "window": "weekly",
+            "remaining": {
+              "case": "remainingFraction",
+              "value": 0.67815804
+            },
+            "disabled": false,
+            "resetTime": {
+              "$typeName": "google.protobuf.Timestamp",
+              "seconds": "1797224644",
+              "nanos": 0
+            }
+          },
+          {
+            "$typeName": "<redacted>",
+            "bucketId": "gemini-5h",
+            "displayName": "Five Hour Limit Remaining",
+            "description": "You have used some of your 5-hour limit, it will fully refresh in 1 hour, 28 minutes.",
+            "window": "5h",
+            "remaining": {
+              "case": "remainingFraction",
+              "value": 0.8912322
+            },
+            "disabled": false,
+            "resetTime": {
+              "$typeName": "google.protobuf.Timestamp",
+              "seconds": "1796729626",
+              "nanos": 0
+            }
+          }
+        ]
+      },
+      {
+        "$typeName": "<redacted>",
+        "displayName": "Claude and GPT models",
+        "description": "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
+        "buckets": [
+          {
+            "$typeName": "<redacted>",
+            "bucketId": "3p-weekly",
+            "displayName": "Weekly Limit Remaining",
+            "description": "You have used some of your weekly limit, it will fully refresh in 4 days, 4 hours.",
+            "window": "weekly",
+            "remaining": {
+              "case": "remainingFraction",
+              "value": 0.9925998
+            },
+            "disabled": false,
+            "resetTime": {
+              "$typeName": "google.protobuf.Timestamp",
+              "seconds": "1797086888",
+              "nanos": 0
+            }
+          },
+          {
+            "$typeName": "<redacted>",
+            "bucketId": "3p-5h",
+            "displayName": "Five Hour Limit Remaining",
+            "description": "",
+            "window": "5h",
+            "remaining": {
+              "case": "remainingFraction",
+              "value": 1
+            },
+            "disabled": false
+          }
+        ]
+      }
+    ],
+    "description": "Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.",
+    "modelAvailabilities": {},
+    "bankedResets": []
+  }
+}
