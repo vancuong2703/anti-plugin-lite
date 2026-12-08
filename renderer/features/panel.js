@@ -1,5 +1,7 @@
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { SETTINGS_UI } from '../settings-ui.js';
+import { formatTokens } from '../core/format.js';
+import { navigateToConversation } from '../core/navigate.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -68,6 +70,8 @@ const PAGES = {
   import: ['Nhập hội thoại', 'Nhập hội thoại từ Claude Code và ChatGPT.'],
 };
 
+const RANGES = [['today', 'Hôm nay'], ['7d', '7 ngày'], ['all', 'Tất cả']];
+
 const fold = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
 
 export function createPanelFeature() {
@@ -88,6 +92,9 @@ export function createPanelFeature() {
       let error = '';
       let onKey = null;
       let openPath = null;
+      let statsRange = '7d';
+      let stats = { status: 'idle', data: null, err: '' };
+      let statsSeq = 0;
       const removeStyle = injectStyle('panel', CSS);
 
       const syncEntry = () => {
@@ -186,8 +193,57 @@ export function createPanelFeature() {
       const textRow = (t, i) => rowEl(t, '', null, { id: `t${i}` });
       const muted = (t) => el('div', { class: 'text-muted-foreground' }, t);
 
+      function loadStats() {
+        const seq = ++statsSeq;
+        if (!settings.tokenStats) { stats = { status: 'idle', data: null, err: '' }; return; }
+        stats = { status: 'loading', data: null, err: '' };
+        const range = statsRange;
+        let req;
+        try { req = Promise.resolve(rpc.call('stats.usage', { range })); } catch (e) { req = Promise.reject(e); }
+        req.then((data) => {
+          if (seq !== statsSeq) return;
+          stats = { status: 'done', data, err: '' };
+          render();
+        }, (e) => {
+          if (seq !== statsSeq) return;
+          stats = { status: 'error', data: null, err: String(e?.message ?? e) };
+          render();
+        });
+      }
+
+      function convTitle(id) {
+        let s;
+        try { s = ctx.caps?.store?.getState?.()?.trajectorySummaries?.summaries?.[id]; } catch { /* no store */ }
+        return s?.summary || s?.annotations?.title || id.slice(0, 8);
+      }
+
+      function statsBody() {
+        if (!settings.tokenStats) return [muted('Thống kê token đang tắt.')];
+        const picker = el('div', { class: 'flex items-center gap-1', 'data-agy-lite-ranges': true },
+          RANGES.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
+            class: `px-2.5 py-1 rounded-md text-sm cursor-pointer border-none ${v === statsRange ? 'bg-secondary text-foreground' : 'bg-transparent text-muted-foreground hover:text-foreground'}`,
+            onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
+        const out = [picker];
+        if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted('Đang quét…')); return out; }
+        if (stats.status === 'error') { out.push(muted(`Lỗi: ${stats.err}`)); return out; }
+        const d = stats.data ?? {};
+        const t = d.totals ?? {};
+        out.push(section('Tổng', [
+          ['Đầu vào', formatTokens(t.input)], ['Đầu ra', formatTokens(t.output)], ['Cache', formatTokens(t.cacheRead)],
+          ['Tổng', formatTokens(t.total)], ['Số request', String(t.requests ?? 0)],
+        ].map(([l, v], i) => rowEl(l, '', el('span', { class: 'text-secondary-foreground' }, v), { id: `st${i}` }))));
+        const convs = (d.conversations ?? []).slice(0, 20);
+        out.push(section('Tốn nhiều token nhất', convs.length
+          ? convs.map((c, i) => el('div', { 'data-agy-lite-conv': c.id, class: 'cursor-pointer hover:bg-secondary', onclick: () => { close(); navigateToConversation(ctx.caps?.router ?? null, c.id); } },
+              rowEl(convTitle(c.id), '', el('span', { class: 'text-secondary-foreground' }, formatTokens(c.total)), { id: `sc${i}` })))
+          : [textRow('Không có.', 0)]));
+        out.push(el('div', { class: 'text-sm text-muted-foreground' }, `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}`));
+        return out;
+      }
+
       function pageBody() {
         const def = PAGES[page];
+        if (page === 'stats') return statsBody();
         if (page === 'general') {
           const on = !!settings.enabled;
           const version = ctx.version ?? globalThis.__agyLite?.version;
@@ -220,7 +276,7 @@ export function createPanelFeature() {
         const sel = id === page;
         const n = el('div', { class: 'relative group/nav-item mx-2' },
           el('button', { type: 'button', 'data-agy-lite-nav': id, 'aria-current': sel ? 'page' : null, class: sel ? C.navSel : C.navUns,
-            onclick: () => { page = id; query = ''; searchEl.value = ''; render(); } },
+            onclick: () => { page = id; query = ''; searchEl.value = ''; if (id === 'stats') loadStats(); render(); } },
           el('span', { class: sel ? C.navSelSpan : C.navUnsSpan }, label)));
         return n;
       }
@@ -255,6 +311,7 @@ export function createPanelFeature() {
       function close() {
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
+        statsSeq++;
         overlay?.remove();
         overlay = null;
         contentEl = null;

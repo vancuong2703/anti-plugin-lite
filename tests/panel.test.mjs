@@ -236,7 +236,7 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', () => {
+test('ui page shows exactly the 6 Giao diện rows; import shows placeholder', () => {
   const env = setup();
   const m = mountPanel(env);
   try {
@@ -248,7 +248,7 @@ test('ui page shows exactly the 6 Giao diện rows; stats shows placeholder', ()
     assert.equal(navBy(panel, 'ui').attrs['aria-current'], 'page');
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
     assert.match(panel.textContent, /\(chưa có\)/);
-    navBy(panel, 'stats').click();
+    navBy(panel, 'import').click();
     assert.match(panel.textContent, /Sẽ có ở bản tiếp theo\./);
     assert.deepEqual(rowKeys(panel), []);
   } finally { m.un(); m.restore(); }
@@ -352,4 +352,74 @@ test('path change closes the dialog; entry click still toggles', () => {
     for (const f of m.subs) f();
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
   } finally { m.un(); m.restore(); globalThis.location = saved; }
+});
+
+// ---- stats page ----
+const REPLY = { range: '7d', totals: { input: 1500, output: 2500, cacheRead: 100, total: 4100, requests: 7 }, conversations: [{ id: 'abcdef123456', total: 3000 }, { id: 'zzz', total: 1000 }], scanned: 5, cached: 1 };
+const deferred = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+
+function statsMount(call, over = {}) {
+  const env = setup();
+  const calls = [];
+  const nav = [];
+  const rpc = { call: (m, a) => { calls.push([m, a]); return call(m, a); } };
+  const store = { getState: () => ({ trajectorySummaries: { summaries: { abcdef123456: { summary: 'Hello conv' } } } }) };
+  const m = mountPanel(env, { rpc, settings: { enabled: true, tokenStats: true }, caps: { store, router: { navigate: async (a) => { nav.push(a); } } }, ...over });
+  env.settingsBtn.previousSibling.click();
+  const panel = find(env.body, '[data-agy-lite-panel]');
+  return { env, m, calls, nav, panel };
+}
+const rangeBtn = (panel, v) => find(panel, `[data-agy-lite-range="${v}"]`);
+
+test('stats: range row, default 7d, loading then totals and footer', async () => {
+  const d = deferred();
+  const { m, calls, panel } = statsMount(() => d.p);
+  try {
+    navBy(panel, 'stats').click();
+    assert.deepEqual(calls, [['stats.usage', { range: '7d' }]]);
+    assert.match(panel.textContent, /Đang quét…/);
+    assert.deepEqual(['today', '7d', 'all'].map((v) => rangeBtn(panel, v).textContent), ['Hôm nay', '7 ngày', 'Tất cả']);
+    assert.match(rangeBtn(panel, '7d').className, /bg-secondary text-foreground/);
+    assert.match(rangeBtn(panel, 'all').className, /text-muted-foreground/);
+    d.res(REPLY); await tick(); await tick();
+    const t = panel.textContent;
+    for (const x of ['Tổng', 'Đầu vào', 'Đầu ra', 'Cache', 'Số request', 'Tốn nhiều token nhất', 'Hello conv', 'zzz', 'Đã quét 5 hội thoại', '1.5K', '4.1K']) assert.ok(t.includes(x), x);
+    assert.doesNotMatch(t, /Đang quét/);
+  } finally { m.un(); m.restore(); }
+});
+
+test('stats: changing range calls rpc and ignores stale reply', async () => {
+  const ds = [deferred(), deferred()];
+  let i = 0;
+  const { m, calls, panel } = statsMount(() => ds[i++].p);
+  try {
+    navBy(panel, 'stats').click();
+    rangeBtn(panel, 'all').click();
+    assert.deepEqual(calls.map((c) => c[1].range), ['7d', 'all']);
+    ds[1].res({ ...REPLY, scanned: 9 }); await tick(); await tick();
+    ds[0].res({ ...REPLY, scanned: 1 }); await tick(); await tick();
+    assert.match(panel.textContent, /Đã quét 9 hội thoại/);
+    assert.match(rangeBtn(panel, 'all').className, /bg-secondary text-foreground/);
+  } finally { m.un(); m.restore(); }
+});
+
+test('stats: click conversation closes panel and navigates; error shown; off state skips rpc', async () => {
+  const { m, nav, panel, env } = statsMount(async () => REPLY);
+  try {
+    navBy(panel, 'stats').click(); await tick(); await tick();
+    find(panel, '[data-agy-lite-conv="abcdef123456"]').click(); await tick();
+    assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
+    assert.deepEqual(nav, [{ to: '/c/$cascadeId', params: { cascadeId: 'abcdef123456' } }]);
+  } finally { m.un(); m.restore(); }
+  const e = statsMount(async () => { throw new Error('boom'); });
+  try {
+    navBy(e.panel, 'stats').click(); await tick(); await tick();
+    assert.match(e.panel.textContent, /Lỗi: boom/);
+  } finally { e.m.un(); e.m.restore(); }
+  const off = statsMount(async () => REPLY, { settings: { enabled: true, tokenStats: false } });
+  try {
+    navBy(off.panel, 'stats').click(); await tick();
+    assert.match(off.panel.textContent, /Thống kê token đang tắt\./);
+    assert.deepEqual(off.calls, []);
+  } finally { off.m.un(); off.m.restore(); }
 });
