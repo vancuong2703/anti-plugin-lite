@@ -162,3 +162,23 @@ test('providers.* and external.* RPCs validate, manage providers, and clear defa
   assert.equal(del.removed, true);
   assert.equal((await rpc('settings.get')).externalDefaultModel, '');
 });
+
+test('accounts.* RPCs sync, list, and remove accounts', async () => {
+  const { rpc } = mkDeps();
+  await assert.rejects(rpc('accounts.sync', {}), /^Error: INVALID_PARAMS$/);
+  const s1 = await rpc('accounts.sync', {
+    signedIn: true,
+    email: 'user@gmail.com',
+    name: 'User',
+    planName: 'Pro',
+    groups: [{ name: 'Gemini', buckets: [{ window: '5h', remaining: 0.8, resetAtIso: new Date(Date.now() + 3600000).toISOString() }] }],
+  });
+  assert.equal(s1.active?.email, 'user@gmail.com');
+  const s2 = await rpc('accounts.sync', { signedIn: false });
+  assert.equal(s2.active, null);
+  assert.equal(s2.history[0].email, 'user@gmail.com');
+  assert.equal(s2.history[0].recoveryState, 'recovering');
+  const rem = await rpc('accounts.remove', { email: 'user@gmail.com' });
+  assert.equal(rem.removed, true);
+  assert.equal(rem.history.length, 0);
+});

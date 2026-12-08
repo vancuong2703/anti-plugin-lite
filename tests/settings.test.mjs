@@ -43,6 +43,8 @@ test('rejects invalid value', () => {
   assert.throws(() => store.set({ externalMode: 'bogus' }), { message: 'INVALID_VALUE:externalMode' });
   assert.throws(() => store.set({ externalPermission: 'full-access' }), { message: 'INVALID_VALUE:externalPermission' });
   assert.throws(() => store.set({ externalDefaultModel: 'no-separator' }), { message: 'INVALID_VALUE:externalDefaultModel' });
+  assert.throws(() => store.set({ language: 'fr' }), { message: 'INVALID_VALUE:language' });
+  assert.equal(store.set({ language: 'en', accountHistory: false }).language, 'en');
   assert.equal(store.set({ externalMode: 'direct', externalDefaultModel: 'prov_1::gpt-4.1' }).externalMode, 'direct');
 });
 

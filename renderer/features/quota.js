@@ -57,7 +57,7 @@ export function fmtReset(iso) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 }
 
-export function fmtCountdown(iso, nowMs = Date.now()) {
+export function fmtCountdown(iso, nowMs = Date.now(), lang = 'vi') {
   if (!iso) return '';
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return '';
@@ -67,17 +67,47 @@ export function fmtCountdown(iso, nowMs = Date.now()) {
   const days = Math.floor(totalMin / 1440);
   const hours = Math.floor((totalMin % 1440) / 60);
   const mins = totalMin % 60;
+  if (lang === 'en') {
+    if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+    if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+    return `${mins}m`;
+  }
   if (days > 0) return hours > 0 ? `${days} ngày ${hours} giờ` : `${days} ngày`;
   if (hours > 0) return mins > 0 ? `${hours} giờ ${mins} phút` : `${hours} giờ`;
   return `${mins} phút`;
 }
 
-export function fmtPollInterval(seconds) {
+export function fmtPollInterval(seconds, lang = 'vi') {
   const s = Math.max(1, Math.round(Number(seconds) || 30));
+  if (lang === 'en') return s >= 60 && s % 60 === 0 ? `${s / 60} min` : `${s} sec`;
   return s >= 60 && s % 60 === 0 ? `${s / 60} phút` : `${s} giây`;
 }
 
-export function quotaGroupsModel(summary, modelLabel, nowMs = Date.now()) {
+export function extractQuotaGroups(summary) {
+  const groups = summary?.response?.groups;
+  if (!Array.isArray(groups) || !groups.length) return [];
+  const out = [];
+  for (const g of groups) {
+    const raw = [];
+    for (const b of g?.buckets ?? []) {
+      if (!b || b.disabled === true) continue;
+      const bk = toBucket(b);
+      if (!bk) continue;
+      const win = b.window === 'weekly' || (b.window !== '5h' && /weekly/i.test(b.bucketId ?? '')) ? 'weekly' : '5h';
+      raw.push({
+        window: win,
+        bucketId: String(b.bucketId || `${g?.displayName || 'group'}-${win}`),
+        remaining: bk.remaining,
+        resetAtIso: bk.resetAtIso,
+      });
+    }
+    const buckets = [...raw.filter((x) => x.window === '5h'), ...raw.filter((x) => x.window === 'weekly')];
+    if (buckets.length) out.push({ name: g?.displayName || 'Quota', buckets });
+  }
+  return out;
+}
+
+export function quotaGroupsModel(summary, modelLabel, nowMs = Date.now(), lang = 'vi') {
   const groups = summary?.response?.groups;
   if (!Array.isArray(groups) || !groups.length) return [];
   const activeGroup = findActiveGroup(groups, modelLabel);
@@ -91,33 +121,33 @@ export function quotaGroupsModel(summary, modelLabel, nowMs = Date.now()) {
       const win = b.window === 'weekly' || (b.window !== '5h' && /weekly/i.test(b.bucketId ?? '')) ? 'weekly' : '5h';
       raw.push({
         window: win,
-        label: win === 'weekly' ? 'Tuần' : '5 giờ',
+        label: lang === 'en' ? (win === 'weekly' ? 'Weekly' : '5h') : (win === 'weekly' ? 'Tuần' : '5 giờ'),
         percent: Math.round(bk.remaining * 100),
         resetAtIso: bk.resetAtIso,
-        countdown: bk.resetAtIso ? fmtCountdown(bk.resetAtIso, nowMs) : '',
+        countdown: bk.resetAtIso ? fmtCountdown(bk.resetAtIso, nowMs, lang) : '',
         resetClock: bk.resetAtIso ? fmtReset(bk.resetAtIso) : '',
       });
     }
     const buckets = [...raw.filter((x) => x.window === '5h'), ...raw.filter((x) => x.window === 'weekly')];
     if (!buckets.length) continue;
-    out.push({ name: g?.displayName || 'Hạn mức', active: g === activeGroup, buckets });
+    out.push({ name: g?.displayName || (lang === 'en' ? 'Quota' : 'Hạn mức'), active: g === activeGroup, buckets });
   }
   return out;
 }
 
-function quotaItem(kind, bucket) {
+function quotaItem(kind, bucket, lang = 'vi') {
   const percent = Math.round(bucket.remaining * 100);
-  let tooltip = `Còn ${percent}%`;
+  let tooltip = lang === 'en' ? `Remaining ${percent}%` : `Còn ${percent}%`;
   const reset = bucket.resetAtIso ? fmtReset(bucket.resetAtIso) : '';
-  if (reset) tooltip += ` · reset lúc ${reset}`;
+  if (reset) tooltip += lang === 'en' ? ` · resets at ${reset}` : ` · reset lúc ${reset}`;
   return { kind, percent, text: `${percent}%`, tooltip };
 }
 
 // quota: {fiveHour, weekly} | null; state: SessionState | null. Order is fixed.
-export function barModel({ quota, state }) {
+export function barModel({ quota, state, lang = 'vi' }) {
   const items = [];
-  if (quota?.fiveHour) items.push(quotaItem('quota5h', quota.fiveHour));
-  if (quota?.weekly) items.push(quotaItem('quotaWeek', quota.weekly));
+  if (quota?.fiveHour) items.push(quotaItem('quota5h', quota.fiveHour, lang));
+  if (quota?.weekly) items.push(quotaItem('quotaWeek', quota.weekly, lang));
   const ctx = state?.context;
   if (ctx && ctx.usedPercent != null && Number.isFinite(Number(ctx.usedPercent))) {
     const t = state.totals ?? {};
