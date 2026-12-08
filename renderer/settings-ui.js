@@ -1,0 +1,23 @@
+// Declarative description of the Settings tab. One entry per settings key except `enabled`.
+const T = 'toggle';
+
+export const SETTINGS_UI = [
+  { group: 'Giao diện', key: 'composerBar', label: 'Thanh chỉ báo khung nhập', description: 'Quota 5h, quota tuần, context và tốc độ token cạnh nút chọn model.', kind: T },
+  { group: 'Giao diện', key: 'outline', label: 'Luôn hiện mục lục hội thoại', description: 'Giữ thanh điều hướng các lượt luôn hiển thị.', kind: T },
+  { group: 'Giao diện', key: 'vietnamese', label: 'Giao diện tiếng Việt', description: 'Dịch menu, nút và hộp thoại. Không dịch nội dung chat.', kind: T },
+  { group: 'Giao diện', key: 'turnTiming', label: 'Thời lượng mỗi lượt', description: 'Hiện thời gian hoàn thành ở đầu mỗi lượt trả lời.', kind: T },
+  { group: 'Giao diện', key: 'toolToggle', label: 'Bấm thời lượng để mở/đóng công cụ', description: 'Bấm nhãn thời lượng để mở hoặc thu gọn chi tiết công cụ của lượt.', kind: T, dependsOn: 'turnTiming' },
+  { group: 'Giao diện', key: 'compact', label: 'Bố cục thu gọn', description: 'Giảm khoảng trắng, giữ nguyên cỡ chữ.', kind: T },
+  { group: 'Dữ liệu', key: 'tokenStats', label: 'Thống kê token', description: '', kind: T },
+  { group: 'Dữ liệu', key: 'fullTextSearch', label: 'Tìm kiếm toàn văn', description: '', kind: T },
+  { group: 'Dữ liệu', key: 'subagentInfo', label: 'Thông tin subagent', description: '', kind: T },
+  { group: 'Dữ liệu', key: 'exportMarkdown', label: 'Xuất Markdown', description: '', kind: T },
+  { group: 'Agent', key: 'stageUpdates', label: 'Cập nhật theo giai đoạn', description: 'Agent báo tiến độ ngắn trong lúc làm việc.', kind: T },
+  { group: 'Agent', key: 'efficientIO', label: 'Tìm kiếm & đọc song song', description: 'Agent gom các thao tác tìm và đọc độc lập vào một lượt.', kind: T },
+  { group: 'Agent', key: 'contextLimit', label: 'Giới hạn context', description: 'Tự nén context khi vượt ngưỡng.', kind: 'select', options: [[0, 'Tắt'], [256000, '256K'], [500000, '500K'], [1000000, '1M']] },
+  { group: 'Hội thoại', key: 'branching', label: 'Phân nhánh hội thoại', description: '', kind: T },
+  { group: 'Hội thoại', key: 'messageEdit', label: 'Sửa tin nhắn', description: '', kind: T },
+  { group: 'Hội thoại', key: 'fileMenu', label: 'Menu chuột phải cho file', description: '', kind: T },
+  { group: 'Hội thoại', key: 'runningGroup', label: 'Nhóm hội thoại đang chạy', description: '', kind: T },
+  { group: 'Hội thoại', key: 'importer', label: 'Nhập hội thoại', description: '', kind: T },
+];

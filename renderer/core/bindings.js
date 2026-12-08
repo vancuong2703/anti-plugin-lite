@@ -59,4 +59,9 @@ export async function watchCapabilities({
     }
     await sleep(intervalMs);
   }
+  // The trigger never appeared (e.g. a settings screen at boot): still apply once so that
+  // features that need no capability (alwaysOn panel) mount.
+  if (!reported && !isDisposed()) {
+    onCaps({ caps: { service: null, store: null }, missing: Object.keys(FINDERS) });
+  }
 }

@@ -40,11 +40,21 @@ export async function boot() {
   let settings;
   try { settings = await rpc.call('settings.get'); } catch { settings = globalThis.__agyLiteInitialSettings ?? { enabled: false }; }
 
+  const makeCtx = () => ({ rpc, caps, settings, session, ticker, registry, applySettings });
+  // Live re-apply after the panel changed settings: features mount/unmount immediately.
+  function applySettings(next) {
+    settings = next;
+    if (!disposed) registry.apply(settings, makeCtx());
+  }
+  // Mount capability-free features (alwaysOn panel) right away; capability-gated ones follow
+  // as soon as the capabilities are resolved.
+  registry.apply(settings, makeCtx());
+
   watchCapabilities({
     isDisposed: () => disposed,
     onCaps: (r) => {
       caps = r.caps;
-      registry.apply(settings, { rpc, caps, settings, session, ticker });
+      registry.apply(settings, makeCtx());
     },
   });
   return api;

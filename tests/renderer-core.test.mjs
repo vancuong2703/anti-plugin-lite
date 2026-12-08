@@ -152,3 +152,40 @@ test('watchCapabilities: re-reports when a missing capability appears later', as
   await watchCapabilities({ doc: { querySelector: () => ({}) }, resolve, sleep: async () => {}, onCaps: (r) => calls.push(r.missing.length) });
   assert.deepEqual(calls, [1, 0]);
 });
+
+test('watchCapabilities: applies once with empty caps when the trigger never appears', async () => {
+  const { watchCapabilities } = await import('../renderer/core/bindings.js');
+  const calls = [];
+  await watchCapabilities({ doc: { querySelector: () => null }, attempts: 3, sleep: async () => {}, onCaps: (r) => calls.push(r) });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].caps, { service: null, store: null });
+  assert.deepEqual(calls[0].missing, ['service', 'store']);
+  // alwaysOn feature (no requires) mounts from that apply
+  const reg = createFeatureRegistry({ caps: calls[0].caps });
+  const m = [];
+  reg.register(mk('panel', { settingKey: null, alwaysOn: true, mount: () => { m.push('panel'); return () => {}; } }));
+  reg.apply({ enabled: false }, {});
+  assert.deepEqual(m, ['panel']);
+});
+
+test('watchCapabilities: no fallback apply when disposed', async () => {
+  const { watchCapabilities } = await import('../renderer/core/bindings.js');
+  const calls = [];
+  await watchCapabilities({ doc: { querySelector: () => null }, attempts: 2, isDisposed: () => true, sleep: async () => {}, onCaps: (r) => calls.push(r) });
+  assert.equal(calls.length, 0);
+});
+
+test('registry: mounted(), registeredKeys(), and unavailable() drops entries of switched-off features', () => {
+  const opts = { caps: {} };
+  const reg = createFeatureRegistry(opts);
+  reg.register(mk('x', { requires: ['store'] }));
+  reg.register(mk('p', { settingKey: null, alwaysOn: true }));
+  reg.apply(on, {});
+  assert.deepEqual(reg.mounted(), ['p']);
+  assert.deepEqual(reg.unavailable(), [{ id: 'x', missing: ['store'] }]);
+  assert.deepEqual(reg.registeredKeys(), ['a']);
+  reg.apply({ enabled: true, a: false }, {});
+  assert.deepEqual(reg.unavailable(), []);
+  reg.apply({ enabled: false }, {});
+  assert.deepEqual(reg.mounted(), ['p']);
+});

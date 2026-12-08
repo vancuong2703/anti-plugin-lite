@@ -1,2 +1,4 @@
 // Later feature tasks append their feature objects to this list.
-export const FEATURES = [];
+import { createPanelFeature } from './panel.js';
+
+export const FEATURES = [createPanelFeature()];

@@ -23,7 +23,7 @@ export function createFeatureRegistry(opts) {
   function apply(settings, ctx) {
     for (const e of entries.values()) {
       const f = e.feature;
-      if (!wanted(f, settings)) { unmountEntry(e); continue; }
+      if (!wanted(f, settings)) { unmountEntry(e); e.missing = []; e.failures = 0; continue; }
       if (e.unmount) continue;
       if (e.failures >= MAX_FAILURES) continue;
       const missing = (f.requires ?? []).filter((r) => !opts.caps?.[r]);
@@ -53,5 +53,14 @@ export function createFeatureRegistry(opts) {
     for (const e of entries.values()) unmountEntry(e);
   }
 
-  return { register, apply, unavailable, disposeAll };
+  function mounted() {
+    return [...entries.values()].filter((e) => e.unmount).map((e) => e.feature.id);
+  }
+
+  // settingKeys that some registered feature controls (used by the settings UI).
+  function registeredKeys() {
+    return [...entries.values()].map((e) => e.feature.settingKey).filter((k) => k != null);
+  }
+
+  return { register, apply, unavailable, disposeAll, mounted, registeredKeys };
 }
