@@ -4,5 +4,6 @@ import { compactFeature } from './compact.js';
 import { outlineFeature } from './outline.js';
 import { i18nViFeature } from './i18n-vi.js';
 import { composerBarFeature } from './composer-bar.js';
+import { unreadBadgeFeature } from './unread-badge.js';
 
-export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature, composerBarFeature];
+export const FEATURES = [createPanelFeature(), compactFeature, outlineFeature, i18nViFeature, composerBarFeature, unreadBadgeFeature];
