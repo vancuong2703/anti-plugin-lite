@@ -190,6 +190,21 @@ test('registry: mounted(), registeredKeys(), and unavailable() drops entries of 
   assert.deepEqual(reg.mounted(), ['p']);
 });
 
+test('registry: registeredKeys includes extraSettingKeys; extra key change re-mounts live', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  let mounts = 0; let unmounts = 0; let seen;
+  reg.register(mk('t', { extraSettingKeys: ['x'], mount: (c) => { mounts++; seen = c.settings.x; return () => { unmounts++; }; } }));
+  assert.deepEqual(reg.registeredKeys(), ['a', 'x']);
+  reg.apply({ ...on, x: true }, {});
+  reg.apply({ ...on, x: true }, {});
+  assert.equal(mounts, 1);
+  reg.apply({ ...on, x: false }, {});
+  assert.deepEqual([mounts, unmounts, seen], [2, 1, false]);
+  reg.apply({ ...on, x: true }, {});
+  assert.deepEqual([mounts, unmounts, seen], [3, 2, true]);
+  assert.deepEqual(reg.mounted(), ['t']);
+});
+
 test('watchCapabilities: trigger appearing after the initial attempts still resolves service and re-reports', async () => {
   const { watchCapabilities } = await import('../renderer/core/bindings.js');
   let present = false;

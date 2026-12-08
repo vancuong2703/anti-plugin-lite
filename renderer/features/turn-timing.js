@@ -49,6 +49,7 @@ function findLabel(trigger) {
 export const turnTimingFeature = {
   id: 'turn-timing',
   settingKey: 'turnTiming',
+  extraSettingKeys: ['toolToggle'],
   requires: [],
   mount(ctx) {
     const records = new Map(); // label -> { text, trigger, title, hadTitle, onClick }

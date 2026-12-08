@@ -14,6 +14,10 @@ export function createFeatureRegistry(opts) {
     return f.settingKey == null || !!s[f.settingKey];
   }
 
+  function extraSig(f, s) {
+    return JSON.stringify((f.extraSettingKeys ?? []).map((k) => !!s?.[k]));
+  }
+
   function unmountEntry(e) {
     const fn = e.unmount;
     e.unmount = null;
@@ -24,7 +28,9 @@ export function createFeatureRegistry(opts) {
     for (const e of entries.values()) {
       const f = e.feature;
       if (!wanted(f, settings)) { unmountEntry(e); e.missing = []; e.failures = 0; continue; }
-      if (e.unmount) continue;
+      if (e.unmount && e.sig === extraSig(f, settings)) continue;
+      // A secondary setting key changed while mounted: re-mount so the feature re-reads settings.
+      if (e.unmount) unmountEntry(e);
       if (e.failures >= MAX_FAILURES) continue;
       const missing = (f.requires ?? []).filter((r) => !opts.caps?.[r]);
       e.missing = missing;
@@ -33,6 +39,7 @@ export function createFeatureRegistry(opts) {
         try {
           const un = f.mount({ ...ctx, settings });
           e.unmount = typeof un === 'function' ? un : () => {};
+          e.sig = extraSig(f, settings);
         } catch {
           e.failures++;
         }
@@ -57,9 +64,11 @@ export function createFeatureRegistry(opts) {
     return [...entries.values()].filter((e) => e.unmount).map((e) => e.feature.id);
   }
 
-  // settingKeys that some registered feature controls (used by the settings UI).
+  // settingKeys (primary and extra) that some registered feature controls (used by the settings UI).
   function registeredKeys() {
-    return [...entries.values()].map((e) => e.feature.settingKey).filter((k) => k != null);
+    return [...entries.values()]
+      .flatMap((e) => [e.feature.settingKey, ...(e.feature.extraSettingKeys ?? [])])
+      .filter((k) => k != null);
   }
 
   return { register, apply, unavailable, disposeAll, mounted, registeredKeys };

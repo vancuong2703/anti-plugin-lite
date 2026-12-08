@@ -104,6 +104,10 @@ test('feature: labels last collapsible of each turn, tooltip, no rewrite loop, r
   assert.equal(t.unsubs(), 2);
 });
 
+test('feature: declares toolToggle as extra setting key', () => {
+  assert.deepEqual(turnTimingFeature.extraSettingKeys, ['toolToggle']);
+});
+
 test('feature: toolToggle binds click on label, forwards to trigger only when outside it, removed on unmount', () => {
   const t = setup({ toolToggle: true });
   const off = turnTimingFeature.mount(t.ctx);

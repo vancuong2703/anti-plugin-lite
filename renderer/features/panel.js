@@ -5,6 +5,11 @@ const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
 const ENTRY = '[data-agy-lite-entry]';
 
+function searchIcon() {
+  return svgEl('svg', { width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' },
+    svgEl('circle', { cx: 11, cy: 11, r: 7 }), svgEl('path', { d: 'M20 20l-3.5-3.5' }));
+}
+
 export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
 
 function icon(size) {
@@ -23,7 +28,9 @@ const CSS = `
 [data-agy-lite-panel]{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.28);color:var(--foreground,#ddd);font-size:14px}
 .agy-lite-dialog{position:relative;width:min(1020px,94vw);height:min(825px,92vh);border-radius:16px;display:flex;flex-direction:row;overflow:hidden;background:var(--background,#1e1e1e);box-shadow:0 20px 60px rgba(0,0,0,.35)}
 .agy-lite-nav{width:200px;flex:none;display:flex;flex-direction:column;gap:2px;padding:16px 12px;overflow:auto;background:var(--muted,rgba(128,128,128,.12));background:color-mix(in srgb,var(--muted,rgba(128,128,128,.2)) 60%,var(--background,#1e1e1e))}
-.agy-lite-search{width:100%;box-sizing:border-box;margin-bottom:8px;padding:6px 12px;border-radius:999px;border:1px solid var(--border,rgba(128,128,128,.35));background:var(--background,#1e1e1e);color:inherit;font-size:13px;outline:none}
+.agy-lite-searchwrap{display:flex;align-items:center;gap:6px;box-sizing:border-box;width:100%;margin-bottom:8px;padding:6px 12px;border-radius:999px;border:1px solid var(--border,rgba(128,128,128,.35));background:var(--background,#1e1e1e);color:var(--muted-foreground,inherit)}
+.agy-lite-searchwrap svg{flex:none;color:var(--muted-foreground,inherit)}
+.agy-lite-search{flex:1;min-width:0;padding:0;border:none;background:transparent;color:var(--foreground,inherit);font-size:13px;outline:none}
 .agy-lite-navgroup{font-size:12px;color:var(--muted-foreground,rgba(128,128,128,.9));padding:12px 10px 4px}
 .agy-lite-navitem{padding:8px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 .agy-lite-navitem:hover{background:var(--muted,rgba(128,128,128,.15))}
@@ -230,8 +237,9 @@ export function createPanelFeature() {
         page = 'general';
         searchEl = el('input', { type: 'text', class: 'agy-lite-search', placeholder: 'Tìm cài đặt', 'data-agy-lite-search': true,
           oninput: (ev) => { query = ev.target.value ?? ''; render(); } });
+        const searchWrap = el('div', { class: 'agy-lite-searchwrap' }, searchIcon(), searchEl);
         navItems = [];
-        navEl = el('div', { class: 'agy-lite-nav' }, searchEl,
+        navEl = el('div', { class: 'agy-lite-nav' }, searchWrap,
           NAV_GROUPS.flatMap(([g, items]) => [
             el('div', { class: 'agy-lite-navgroup' }, g),
             ...items.map(([id, label]) => {
