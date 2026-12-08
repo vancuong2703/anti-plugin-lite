@@ -434,11 +434,41 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    const pollSel = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
-    assert.equal('disabled' in pollSel.attrs, false);
-    pollSel.listeners.change[0]({ target: { value: '60' } });
+    const pollTrigger = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
+    assert.equal(pollTrigger.attrs.role, 'combobox');
+    assert.equal('disabled' in pollTrigger.attrs, false);
+    assert.match(pollTrigger.textContent, /30 giây/);
+    pollTrigger.click();
+    const popup = find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]');
+    assert.ok(popup);
+    assert.equal(pollTrigger.attrs['aria-expanded'], 'true');
+    const opts = walk(popup).filter((n) => n.attrs.role === 'option');
+    assert.equal(opts.length, 6);
+    const opt30 = find(popup, '[data-agy-lite-option="30"]');
+    const opt60 = find(popup, '[data-agy-lite-option="60"]');
+    assert.equal(opt30.attrs['aria-selected'], 'true');
+    assert.ok(walk(opt30).find((n) => n.attrs.d?.startsWith('M382-240')));
+    assert.equal(walk(opt60).find((n) => n.attrs.d?.startsWith('M382-240')), undefined);
+    assert.match(opt60.textContent, /Cập nhật mỗi phút/);
+
+    opt60.click();
     await tick();
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
     assert.deepEqual(env.last, ['settings.set', { patch: { quotaPollSeconds: 60 } }]);
+    assert.match(find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').textContent, /60 giây/);
+
+    // Escape closes only the open dropdown first, then second Escape closes the panel
+    find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').click();
+    assert.ok(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'));
+    for (const f of [...(env.docListeners.keydown ?? [])]) f({ key: 'Escape' });
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
+
+    // Outside click closes dropdown
+    find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').click();
+    assert.ok(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'));
+    for (const f of [...(env.docListeners.click ?? [])]) f({ target: env.body });
+    assert.equal(find(env.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
 
     const colorInput = find(panel, '[data-agy-lite-setting="quota5hColor"]');
     assert.equal(colorInput.attrs.type, 'color');
@@ -462,7 +492,10 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     envOff.settingsBtn.previousSibling.click();
     const panel = find(envOff.body, '[data-agy-lite-panel]');
     navBy(panel, 'ui').click();
-    assert.ok('disabled' in find(panel, '[data-agy-lite-setting="quotaPollSeconds"]').attrs);
+    const disabledTrigger = find(panel, '[data-agy-lite-setting="quotaPollSeconds"]');
+    assert.ok('disabled' in disabledTrigger.attrs);
+    disabledTrigger.click();
+    assert.equal(find(envOff.body, '[data-agy-lite-select-popup="quotaPollSeconds"]'), null);
     const cIn = find(panel, '[data-agy-lite-setting="quota5hColor"]');
     assert.ok('disabled' in cIn.attrs);
     assert.ok('disabled' in find(cIn.parentNode, '[data-agy-lite-color-preset="#3b82f6"]').attrs);

@@ -1,4 +1,5 @@
 import { el, svgEl, injectStyle } from '../core/dom.js';
+import { createSelectController } from '../core/select.js';
 import { SETTINGS_UI } from '../settings-ui.js';
 import { formatTokens } from '../core/format.js';
 import { navigateToConversation } from '../core/navigate.js';
@@ -35,7 +36,6 @@ const C = {
   row: 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
   sw: 'relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out shrink-0 h-6 w-11',
   knob: 'inline-block rounded-full bg-white transition-transform duration-200 ease-in-out shadow-sm h-4 w-4',
-  select: 'agy-select-trigger appearance-none px-2 py-1 bg-secondary text-secondary-foreground hover:text-foreground rounded-md border-none cursor-pointer min-w-[140px]',
   btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:text-foreground border-none h-7 text-base rounded-md gap-1.5 px-2.5',
 };
 
@@ -96,6 +96,7 @@ export function createPanelFeature() {
       let statsRange = '7d';
       let stats = { status: 'idle', data: null, err: '' };
       let statsSeq = 0;
+      const selectCtl = createSelectController();
       const removeStyle = injectStyle('panel', CSS);
 
       const syncEntry = () => {
@@ -204,11 +205,15 @@ export function createPanelFeature() {
         const dep = s.dependsOn && !settings[s.dependsOn];
         const off = !on || missing || dep;
         const ctl = (labelId, descId) => (s.kind === 'select'
-          ? el('span', { class: 'relative inline-flex items-center' },
-              el('select', { class: `${C.select} pr-6`, 'data-agy-lite-setting': s.key, 'aria-labelledby': labelId, 'aria-describedby': descId, disabled: off, onchange: (ev) => change({ [s.key]: Number(ev.target.value) }) },
-                s.options.map(([v, t]) => el('option', { value: v, selected: settings[s.key] === v }, t))),
-              svgEl('svg', { xmlns: 'http://www.w3.org/2000/svg', width: '16', height: '16', viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true', class: 'absolute right-2 w-3 h-3 shrink-0 opacity-70 pointer-events-none text-secondary-foreground' },
-                svgEl('path', { d: 'M480-345 240-585l56-56 184 184 184-184 56 56-240 240Z' })))
+          ? selectCtl.renderTrigger({
+              key: s.key,
+              value: settings[s.key],
+              options: s.options,
+              disabled: off,
+              labelId,
+              descId,
+              onSelect: (val) => change({ [s.key]: val }),
+            })
           : s.kind === 'color'
             ? colorCtl(s, off, labelId, descId)
             : switchCtl(s, off, labelId, descId));
@@ -324,6 +329,7 @@ export function createPanelFeature() {
 
       function render() {
         if (!overlay) return;
+        selectCtl.close();
         renderNav();
         const searching = query.trim() !== '';
         const [title, sub] = searching ? ['Kết quả tìm kiếm', ''] : PAGES[page];
@@ -338,6 +344,7 @@ export function createPanelFeature() {
       }
 
       function close() {
+        selectCtl.close();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
         statsSeq++;
@@ -382,7 +389,11 @@ export function createPanelFeature() {
           body);
         overlay = el('div', { class: C.backdrop, style: 'app-region: no-drag;', 'data-agy-lite-panel': true, onclick: (ev) => { if (ev.target === overlay) close(); } }, dialog);
         openPath = pathname();
-        onKey = (ev) => { if (ev.key === 'Escape') close(); };
+        onKey = (ev) => {
+          if (ev.key !== 'Escape') return;
+          if (selectCtl.close()) { ev.stopPropagation?.(); return; }
+          close();
+        };
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);
         render();
