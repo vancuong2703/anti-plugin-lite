@@ -48,6 +48,11 @@ const mkDeps = () => {
     summarizeSubagents: rec('sub', { s: 1 }),
     searchTranscripts: rec('search', Promise.resolve({ r: 1 })),
     exportMarkdown: rec('export', { md: 'x' }),
+    listOpenWithApps: rec('openWithList', [{ id: 'vscode', label: 'VS Code', kind: 'editor' }]),
+    openFileWithApp: rec('openWith', { ok: true }),
+    revealInExplorer: rec('reveal', { ok: true }),
+    parseFileUri: rec('parseFileUri', { filePath: 'C:\\a.txt' }),
+    readLocalFileForAttach: rec('attach', { ok: true, mode: 'mention', kind: 'file' }),
   };
   return { calls, settings, appData: d, rpc: createRpc({ settings, appData: d, deps }) };
 };
@@ -99,4 +104,36 @@ test('export.markdown validates and delegates', async () => {
   assert.deepEqual(calls[0], ['export', appData, 'a', { title: 't'.repeat(200) }]);
   await rpc('export.markdown', { id: 'a' });
   assert.equal(calls[1][3].title, '');
+});
+
+test('phase 3 file.* RPCs validate params, gate on disabled, and delegate', async () => {
+  const { rpc, calls } = mkDeps();
+  assert.deepEqual(await rpc('file.openWithList'), { apps: [{ id: 'vscode', label: 'VS Code', kind: 'editor' }] });
+  assert.deepEqual(await rpc('file.openWith', { uri: 'file:///C:/a.txt', appId: 'vscode', line: 5, column: 2 }), { ok: true });
+  assert.deepEqual(calls.at(-1), ['openWith', 'file:///C:/a.txt', 'vscode', { line: 5, column: 2 }]);
+  assert.deepEqual(await rpc('file.reveal', { uri: 'file:///C:/a.txt' }), { ok: true });
+  assert.deepEqual(await rpc('file.path', { uri: 'file:///C:/a.txt' }), { path: 'C:\\a.txt' });
+  assert.deepEqual(await rpc('file.attach', { uri: 'file:///C:/a.txt' }), { ok: true, mode: 'mention', kind: 'file' });
+
+  for (const [m, p] of [
+    ['file.openWith', { uri: 'http://x', appId: 'vscode' }],
+    ['file.openWith', { uri: 'file:///C:/a.txt', appId: 'bad id!' }],
+    ['file.openWith', { uri: 'file:///C:/a.txt', appId: 'vscode', line: 0 }],
+    ['file.reveal', { uri: 'nope' }],
+    ['file.path', {}],
+    ['file.attach', { uri: '' }],
+  ]) {
+    await assert.rejects(rpc(m, p), /^Error: INVALID_PARAMS$/);
+  }
+
+  await rpc('settings.set', { patch: { enabled: false } });
+  for (const [m, p] of [
+    ['file.openWithList', {}],
+    ['file.openWith', { uri: 'file:///C:/a.txt', appId: 'vscode' }],
+    ['file.reveal', { uri: 'file:///C:/a.txt' }],
+    ['file.path', { uri: 'file:///C:/a.txt' }],
+    ['file.attach', { uri: 'file:///C:/a.txt' }],
+  ]) {
+    await assert.rejects(rpc(m, p), /DISABLED/);
+  }
 });
