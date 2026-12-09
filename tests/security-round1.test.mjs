@@ -84,3 +84,48 @@ test('M3: a corrupt settings.json is kept aside and writes keep a .bak', (t) => 
   store.set({ compact: false });
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json.bak'), 'utf8')).outline, false);
 });
+
+test('N1: write_file/edit_file refuse git/editor/package-manager config paths (PATH_PROTECTED)', async (t) => {
+  const { createExternalRunner, isProtectedWritePath } = await import('../lib/external-runner.mjs');
+  const ws = tmp(t, 'agy-r1-ws-');
+  fs.mkdirSync(path.join(ws, '.git', 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(ws, '.git', 'config'), '[core]');
+  fs.writeFileSync(path.join(ws, 'ok.txt'), 'a');
+  const dataDir = tmp(t, 'agy-r1-data-');
+  const providersStore = createAiProvidersStore(dataDir, { crypto: null });
+  const { provider } = await providersStore.upsert({ name: 'L', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', models: ['m'] });
+  const writes = [
+    ['write_file', { path: '.git/config', content: '[core]\n\tfsmonitor = calc' }],
+    ['write_file', { path: '.git/hooks/pre-commit', content: 'calc' }],
+    ['write_file', { path: '.GIT./hooks/post-checkout', content: 'calc' }],
+    ['write_file', { path: '.vscode/tasks.json', content: '{}' }],
+    ['write_file', { path: 'sub/.idea/workspace.xml', content: 'x' }],
+    ['write_file', { path: '.husky/pre-push', content: 'x' }],
+    ['write_file', { path: '.gitattributes', content: '* filter=evil' }],
+    ['write_file', { path: 'pkg/.npmrc', content: 'x' }],
+    ['write_file', { path: '.envrc', content: 'x' }],
+    ['edit_file', { path: '.git/config', target: '[core]', replacement: '[core]\n\tsshCommand = calc' }],
+    ['write_file', { path: 'ok.txt', content: 'b' }],
+  ];
+  let i = 0;
+  const outputs = [];
+  const chatFn = async (_p, { messages }) => {
+    if (i > 0) outputs.push(messages.at(-1).content);
+    const w = writes[i++];
+    return w ? { text: '', toolCalls: [{ id: `c${i}`, name: w[0], arguments: w[1] }], usage: {} } : { text: 'done', toolCalls: [], usage: {} };
+  };
+  const runner = createExternalRunner({
+    dataDir, providersStore, chatFn, saveDebounceMs: 10,
+    settingsStore: { get: () => ({ externalDefaultModel: `${provider.id}::m`, externalPermission: 'workspace-write' }) },
+  });
+  const r = await runner.runSession({ prompt: 'go', cwd: ws, permission: 'workspace-write', maxSteps: 20 });
+  assert.equal(r.status, 'completed');
+  for (let k = 0; k < writes.length - 1; k++) assert.match(outputs[k], /PATH_PROTECTED/, JSON.stringify(writes[k]));
+  assert.match(outputs.at(-1), /^Wrote ok\.txt/);
+  assert.equal(fs.readFileSync(path.join(ws, '.git', 'config'), 'utf8'), '[core]');
+  assert.equal(fs.existsSync(path.join(ws, '.vscode')), false);
+  assert.equal(isProtectedWritePath('C:/w/src/a.js'), false);
+  assert.equal(isProtectedWritePath('C:/w/.github/workflows/x.yml'), false);
+  assert.equal(isProtectedWritePath('C:/w/.git'), true);
+  await runner.flush();
+});
