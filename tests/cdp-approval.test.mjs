@@ -222,3 +222,24 @@ test('host.stop() denies pending cards', async () => {
   host.stop();
   assert.deepEqual(await settled(p), { v: 'deny' });
 });
+
+test('m2: the card carries its own expiry, and a failed mount is cancelled in the page', async () => {
+  const { cdp, host } = await setup({}, { approvalTimeoutMs: 1000 });
+  cdp.emit('Runtime.executionContextCreated', world(50));
+  const p = host.showInApp(REQ);
+  await until(() => cardEvals(cdp).length === 1);
+  assert.match(cardEvals(cdp)[0].params.expression, /"expiresInMs":6000/);
+  answer(cdp, 50, reqIdOf(cardEvals(cdp)[0]), 'deny');
+  await p;
+  host.stop();
+
+  for (const evaluate of [() => ({ exceptionDetails: { text: 'boom' } }), () => ({ result: { type: 'boolean', value: false } })]) {
+    const s = await setup({ evaluate: (params) => (params.expression.includes('"binding"') ? evaluate() : {}) });
+    s.cdp.emit('Runtime.executionContextCreated', world(50));
+    await assert.rejects(s.host.showInApp(REQ), /NO_INAPP/);
+    const id = reqIdOf(cardEvals(s.cdp)[0]);
+    await until(() => s.cdp.sent.some((x) => x.method === 'Runtime.evaluate' && x.params?.contextId === 50 && x.params.expression.includes('__agyLiteApprovalCards') && x.params.expression.includes(id) && !x.params.expression.includes('"binding"')));
+    assert.ok(s.cdp.sent.some((x) => x.method === 'Runtime.evaluate' && !x.params.expression.includes('"binding"') && x.params.expression.includes(id)), 'cancel sent');
+    s.host.stop();
+  }
+});
