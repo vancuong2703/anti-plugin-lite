@@ -105,5 +105,5 @@ test('M5: MCP tool arguments are validated like the page RPC', async () => {
 });
 
 test('N-m8: .xml is not opened with the default app (Office mso-application handler)', () => {
-  assert.equal(isSafeForDefaultApp('C:\a\doc.xml'), false);
+  assert.equal(isSafeForDefaultApp('C:/a/doc.xml'), false);
 });

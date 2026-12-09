@@ -114,3 +114,8 @@ test('N2: the RPC layer passes a kind per category and honours the cooldown', as
   await assert.rejects(rpc('settings.set', { patch: { externalPermission: 'workspace-exec' } }), /CONFIRM_DENIED/);
   assert.deepEqual(kinds, ['permission'], 'second raise refused without a dialog');
 });
+
+test('N-m7: bidi override characters are stripped from dialog text', () => {
+  const decoded = Buffer.from(encodeForEnv('safe.example\u202Elpm.exe\u2066x\u200F'), 'base64').toString('utf16le');
+  assert.ok(!/[\u202A-\u202E\u2066-\u2069\u200E\u200F]/.test(decoded));
+});
