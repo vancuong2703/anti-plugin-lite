@@ -2,6 +2,10 @@
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { currentConversationId } from '../core/conversation.js';
 import { navigateToConversation } from '../core/navigate.js';
+import { classifyStatus, isExcludedSummary } from '../core/status.js';
+
+export { classifyStatus };
+const RENDER_THROTTLE_MS = 250;
 
 const GROUP_ATTR = 'data-agy-lite-running-group';
 const NAV_SEL = '[data-testid="sidebar-navigation-items"]';
@@ -119,51 +123,6 @@ const CSS = `
   [${GROUP_ATTR}] .agy-rg-dot { animation: none; }
 }
 `;
-
-const isTerminalReason = (r) => [1, 2, 3, 6, 11].includes(r);
-
-function isExcludedSummary(s) {
-  if (!s || typeof s !== 'object') return false;
-  if (s.trajectoryType === 23 || s.trajectoryMetadata?.trajectoryType === 23 || s.trajectoryType === 'TRAJECTORY_TYPE_BACKGROUND') return true;
-  if (s.annotations?.archived === true || s.archived === true) return true;
-  if (s.killed === true || s.annotations?.killed === true) return true;
-  return false;
-}
-
-function classifyStatus(s) {
-  if (!s || typeof s !== 'object' || isExcludedSummary(s)) return null;
-
-  const raw = s.status ?? s.runStatus;
-  const termReason = s.executorMetadata?.terminationReason ?? s.latestExecutorTerminationReason ?? s.terminationReason;
-
-  if (
-    (Array.isArray(s.waitingSteps) && s.waitingSteps.length > 0) ||
-    s.waitingForUser === true ||
-    s.hasPendingApproval === true ||
-    s.pendingApproval === true ||
-    raw === 'CASCADE_RUN_STATUS_WAITING_FOR_USER' ||
-    raw === 'WAITING_FOR_USER'
-  ) return 'waiting';
-
-  if (
-    s.isStopping === true ||
-    raw === 3 ||
-    raw === 'CASCADE_RUN_STATUS_STOPPING' ||
-    raw === 'STOPPING'
-  ) return 'stopping';
-
-  if (
-    s.isRunning === true ||
-    raw === 2 ||
-    raw === 4 ||
-    raw === 'CASCADE_RUN_STATUS_RUNNING' ||
-    raw === 'RUNNING' ||
-    (raw === 1 && !isTerminalReason(termReason) && Boolean(s.notFullyIdle)) ||
-    Boolean(s.hasRunningSubagents || s.hasActiveChildren)
-  ) return 'running';
-
-  return null;
-}
 
 function parentIdOf(s, fork = null) {
   const meta = s?.trajectoryMetadata ?? {};
@@ -296,6 +255,9 @@ export const runningGroupFeature = {
     let collapsed = false;
     let scheduled = false;
     let disposed = false;
+    let lastSig = null;
+    let lastRenderAt = -Infinity;
+    let throttleTimer = null;
 
     const chevron = svgEl('svg', {
       width: 13, height: 13, viewBox: '0 -960 960 960', fill: 'currentColor',
@@ -342,12 +304,39 @@ export const runningGroupFeature = {
       if (!items.length) {
         rootEl.setAttribute('hidden', '');
         listEl.textContent = '';
+        lastSig = null;
         return;
       }
       rootEl.removeAttribute('hidden');
-      listEl.textContent = '';
 
+      const sig = items.map((i) => `${i.id}|${i.status}|${i.activeSubagents}|${i.title}|${i.isCurrent ? 1 : 0}`).join('|');
+      if (sig === lastSig) return;
+      lastSig = sig;
+
+      // Update rows in place keyed by id so a click is never lost to a replaced node.
+      const existing = new Map();
+      for (const r of [...(listEl.childNodes ?? [])]) {
+        const rid = r.getAttribute?.('data-conversation-id');
+        if (rid) existing.set(rid, r);
+      }
+      let prev = null;
       for (const item of items) {
+        let row = existing.get(item.id);
+        existing.delete(item.id);
+        if (!row) {
+          row = el('button', {
+            type: 'button',
+            class: 'agy-rg-row',
+            role: 'listitem',
+            'data-conversation-id': item.id,
+            onClick: () => {
+              navigateToConversation(ctx.caps.router, item.id);
+            },
+          });
+        }
+        row.setAttribute('data-status', item.status);
+        row.setAttribute('data-current', String(item.isCurrent));
+        row.setAttribute('title', item.title);
         const badges = el('span', { class: 'agy-rg-badges' });
         if (item.status === 'waiting') {
           badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'waiting' }, 'Chờ duyệt'));
@@ -357,34 +346,33 @@ export const runningGroupFeature = {
         if (item.activeSubagents > 0) {
           badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'subagents' }, `${item.activeSubagents} subagent`));
         }
-
-        const row = el('button', {
-          type: 'button',
-          class: 'agy-rg-row',
-          role: 'listitem',
-          'data-conversation-id': item.id,
-          'data-status': item.status,
-          'data-current': String(item.isCurrent),
-          title: item.title,
-          onClick: () => {
-            navigateToConversation(ctx.caps.router, item.id);
-          },
-        },
-        el('span', { class: 'agy-rg-dot', 'data-status': item.status, 'aria-hidden': 'true' }),
-        el('span', { class: 'agy-rg-title' }, item.title),
-        badges,
+        // Rebuild only the row's children (the button itself stays mounted).
+        while (row.firstChild) row.removeChild(row.firstChild);
+        row.append(
+          el('span', { class: 'agy-rg-dot', 'data-status': item.status, 'aria-hidden': 'true' }),
+          el('span', { class: 'agy-rg-title' }, item.title),
+          badges,
         );
-        listEl.append(row);
+        const want = prev ? prev.nextSibling : listEl.firstChild;
+        if (row !== want) listEl.insertBefore(row, want);
+        prev = row;
       }
+      for (const r of existing.values()) r.remove();
     }
 
     function scheduleRender() {
       if (scheduled || disposed) return;
       scheduled = true;
-      Promise.resolve().then(() => {
+      const wait = Math.max(0, lastRenderAt + RENDER_THROTTLE_MS - Date.now());
+      const run = () => {
+        throttleTimer = null;
         scheduled = false;
+        if (disposed) return;
+        lastRenderAt = Date.now();
         render();
-      });
+      };
+      if (wait === 0) Promise.resolve().then(run);
+      else throttleTimer = setTimeout(run, wait);
     }
 
     render();
@@ -395,6 +383,7 @@ export const runningGroupFeature = {
 
     return () => {
       disposed = true;
+      clearTimeout(throttleTimer);
       unsubStore?.();
       unsubTick?.();
       rootEl.remove();

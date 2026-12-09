@@ -1,4 +1,5 @@
 import { el, svgEl } from '../core/dom.js';
+import { subscribeMenus, rowForMenu } from '../core/menu-observer.js';
 
 const ROW_SEL = '[data-testid="conversation-row-sidebar"]';
 const MENU_SEL = '[role="menu"]';
@@ -28,18 +29,7 @@ function titleFromRow(row) {
   return t || null;
 }
 
-async function saveFile(filename, markdown) {
-  const picker = globalThis.showSaveFilePicker;
-  if (typeof picker === 'function') {
-    const handle = await picker.call(globalThis, {
-      suggestedName: filename,
-      types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }],
-    });
-    const w = await handle.createWritable();
-    await w.write(markdown);
-    await w.close();
-    return true;
-  }
+function downloadBlob(filename, markdown) {
   const blob = new Blob([markdown], { type: 'text/markdown' });
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: filename });
@@ -47,7 +37,30 @@ async function saveFile(filename, markdown) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return true;
+}
+
+function safeName(title, id) {
+  const base = String(title || id || 'conversation').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'conversation';
+  return `${base}.md`;
+}
+
+// Opens the save dialog synchronously (needs transient user activation). Returns a promise of the
+// file handle, or null when the API is unavailable / throws synchronously.
+function openPicker(suggestedName) {
+  const picker = globalThis.showSaveFilePicker;
+  if (typeof picker !== 'function') return null;
+  try {
+    const p = Promise.resolve(picker.call(globalThis, {
+      suggestedName,
+      types: [{ description: 'Markdown', accept: { 'text/markdown': ['.md'] } }],
+    }));
+    p.catch(() => {});
+    return p;
+  } catch (e) {
+    const p = Promise.reject(e);
+    p.catch(() => {});
+    return p;
+  }
 }
 
 export const exportMenuFeature = {
@@ -57,6 +70,7 @@ export const exportMenuFeature = {
   mount(ctx) {
     let lastId = null;
     let lastRow = null;
+    let lastAt = 0;
     let toast = null;
     let toastTimer = null;
 
@@ -81,18 +95,38 @@ export const exportMenuFeature = {
     }
 
     async function run(id, title) {
+      // Open the picker first (keeps user activation); cancel => no RPC at all.
+      let handle = null;
+      const handleP = openPicker(safeName(title, id));
+      if (handleP) {
+        try {
+          handle = await handleP;
+        } catch (e) {
+          if (e?.name === 'AbortError') return;
+          if (e?.name !== 'SecurityError' && e?.name !== 'NotAllowedError') {
+            showToast(`Không xuất được: ${e?.message ?? e}`);
+            return;
+          }
+        }
+      }
       let res;
       try {
-        res = await ctx.rpc.call('export.markdown', { id, title });
+        res = await ctx.rpc.call('export.markdown', { id, title }, { timeoutMs: 60000 });
       } catch (e) {
+        if (handle) { try { await handle.remove?.(); } catch { /* ignore */ } }
         showToast(`Không xuất được: ${e?.message ?? e}`);
         return;
       }
       try {
-        await saveFile(res.filename, res.markdown);
+        if (handle) {
+          const w = await handle.createWritable();
+          await w.write(res.markdown);
+          await w.close();
+        } else {
+          downloadBlob(res.filename, res.markdown);
+        }
         showToast(`Đã lưu ${res.filename}`);
       } catch (e) {
-        if (e?.name === 'AbortError') return;
         showToast(`Không xuất được: ${e?.message ?? e}`);
       }
     }
@@ -101,14 +135,15 @@ export const exportMenuFeature = {
       const row = ev.target?.closest?.(ROW_SEL);
       if (!row) return;
       const id = row.getAttribute('data-cascade-id');
-      if (id) { lastId = id; lastRow = row; }
+      if (id) { lastId = id; lastRow = row; lastAt = Date.now(); }
     }
 
     function inject(menu) {
       if (!menu.querySelector(RENAME_SEL) || menu.querySelector(`[${MARK}]`)) return;
-      const id = lastId;
+      const rowEl = rowForMenu(menu, { row: lastRow, at: lastAt });
+      const id = rowEl?.getAttribute?.('data-cascade-id');
       if (!id) return;
-      const title = titleFromStore(ctx.caps?.store, id) ?? titleFromRow(lastRow) ?? id;
+      const title = titleFromStore(ctx.caps?.store, id) ?? titleFromRow(rowEl) ?? id;
       const item = el('div', {
         role: 'menuitem',
         class: ITEM_CLASS,
@@ -137,24 +172,15 @@ export const exportMenuFeature = {
       else menu.append(item);
     }
 
-    function scan(node) {
-      if (node?.nodeType !== 1) return;
-      if (node.matches?.(MENU_SEL)) { inject(node); return; }
-      for (const m of node.querySelectorAll?.(MENU_SEL) ?? []) inject(m);
-    }
-
-    const observer = new MutationObserver((records) => {
-      for (const r of records) for (const n of r.addedNodes) scan(n);
-    });
+    const unsubMenus = subscribeMenus(inject);
 
     document.addEventListener('pointerdown', onPointer, true);
     document.addEventListener('contextmenu', onPointer, true);
-    observer.observe(document.body, { childList: true, subtree: true });
 
     return () => {
       document.removeEventListener('pointerdown', onPointer, true);
       document.removeEventListener('contextmenu', onPointer, true);
-      observer.disconnect();
+      unsubMenus();
       clearTimeout(toastTimer);
       toast?.remove();
       toast = null;

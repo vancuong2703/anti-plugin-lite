@@ -20,7 +20,7 @@ export async function boot() {
     ticker,
     getId: () => currentConversationId(globalThis.location?.pathname),
   });
-  const caps = { service: null, store: null, router: null, cascadeSchema: null, lexical: null };
+  const caps = { service: null, quota: null, store: null, router: null, cascadeSchema: null, lexical: null };
   const registry = createFeatureRegistry({ get caps() { return caps; } });
   for (const f of FEATURES) registry.register(f);
 

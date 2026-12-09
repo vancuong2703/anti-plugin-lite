@@ -203,3 +203,43 @@ test('messageEditFeature: restores edited draft to bottom composer if send fails
     un();
   } finally { t.restore(); }
 });
+
+test('messageEditFeature: cancels the edit on route change and when the step is removed (C1)', async () => {
+  const t = makeEnv();
+  const savedLoc = globalThis.location;
+  try {
+    // isConnected: walk up to the fake document body
+    for (const n of [t.stepEl, t.composerHome, t.inputBox]) {
+      Object.defineProperty(n, 'isConnected', { get() { for (let e = n; e; e = e.parentNode) if (e === t.doc.body) return true; return false; } });
+    }
+    globalThis.location = { pathname: '/c/aaa' };
+    let tick = null;
+    const un = messageEditFeature.mount({
+      ticker: { subscribe: (fn) => { tick = fn; return () => {}; } },
+      caps: { service: {}, store: { getState: () => ({ trajectorySummaries: { summaries: {} } }) }, lexical: t.lexical },
+    });
+    const open = async () => {
+      t.actions.querySelector('[data-agy-lite-edit-btn]').fire('click');
+      await new Promise((r) => setImmediate(r));
+    };
+
+    // Route change -> cancelled, composer back home, draft restored
+    await open();
+    assert.ok(t.stepEl.querySelector('[data-agy-lite-edit-host]'));
+    globalThis.location = { pathname: '/c/bbb' };
+    tick();
+    assert.equal(t.stepEl.querySelector('[data-agy-lite-edit-host]'), null);
+    assert.equal(t.inputBox.parentNode, t.composerHome);
+    assert.equal(t.getEditorText(), 'original draft');
+
+    // Step removed from DOM and composer home detached too -> no move into detached parent
+    globalThis.location = { pathname: '/c/bbb' };
+    await open();
+    assert.equal(t.inputBox.parentNode.hasAttribute('data-agy-lite-edit-host'), true);
+    t.doc.body.removeChild(t.composerHome);
+    t.doc.body.removeChild(t.stepEl);
+    tick();
+    assert.equal(t.composerHome.childNodes.includes(t.inputBox), false);
+    un();
+  } finally { globalThis.location = savedLoc; t.restore(); }
+});

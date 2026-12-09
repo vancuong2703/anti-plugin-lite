@@ -186,3 +186,42 @@ test('runningGroupFeature mounts after sidebar nav, reacts to store, navigates, 
     globalThis.document = prevDoc;
   }
 });
+
+test('running-group: unchanged signature keeps row nodes; throttled to 250ms; status helper shared', async (tc) => {
+  const { classifyStatus: cs } = await import('../renderer/core/status.js');
+  assert.equal(cs({ status: 2 }), 'running');
+  assert.equal(cs({ status: 3 }), 'stopping');
+  tc.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const doc = new FakeNode('#doc');
+  doc.head = new FakeNode('head'); doc.body = new FakeNode('body'); doc.documentElement = doc.head;
+  doc.createElement = (t) => new FakeNode(t);
+  doc.createElementNS = (_n, t) => new FakeNode(t);
+  doc.createTextNode = (t) => ({ nodeType: 3, textContent: String(t) });
+  doc.getElementById = () => null;
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  doc.querySelector = (s) => doc.body.querySelector(s);
+  const nav = doc.createElement('div'); nav.setAttribute('data-testid', 'sidebar-navigation-items');
+  const side = doc.createElement('aside'); side.append(nav); doc.body.append(side);
+  let state = { trajectorySummaries: { summaries: { c1: { summary: 'A', status: 2, updatedAt: 1 } } } };
+  const listeners = new Set();
+  const store = { getState: () => state, subscribe: (f) => { listeners.add(f); return () => listeners.delete(f); } };
+  const prev = globalThis.document; globalThis.document = doc;
+  try {
+    const un = runningGroupFeature.mount({ caps: { store, router: {} }, ticker: { subscribe: () => () => {} } });
+    const group = doc.querySelector('[data-agy-lite-running-group]');
+    const row1 = group.querySelectorAll('[role="listitem"]')[0];
+    assert.ok(row1);
+    for (const f of listeners) f();
+    await Promise.resolve();
+    assert.equal(group.querySelectorAll('[role="listitem"]')[0], row1);
+    // new state within throttle window is deferred
+    state = { trajectorySummaries: { summaries: { c1: { summary: 'A2', status: 2, updatedAt: 1 } } } };
+    for (const f of listeners) f();
+    await Promise.resolve();
+    assert.ok(!group.textContent.includes('A2'));
+    tc.mock.timers.tick(250);
+    assert.ok(group.textContent.includes('A2'));
+    assert.equal(group.querySelectorAll('[role="listitem"]')[0], row1);
+    un();
+  } finally { globalThis.document = prev; }
+});

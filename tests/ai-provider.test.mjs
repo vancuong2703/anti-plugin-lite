@@ -238,16 +238,33 @@ test('chatCompletion encodes tools and parses responses for all 4 protocols', as
   assert.deepEqual(gm.usage, { input: 20, output: 10, total: 30 });
 });
 
-test('createAiProvidersStore masks keys in list(), preserves key on edit, and persists atomically', (t) => {
+// Fake DPAPI: reversible, but the ciphertext never contains the plaintext.
+function fakeCrypto() {
+  const calls = { protect: 0, unprotect: 0 };
+  const enc = (p) => Buffer.from(`ENC:${Buffer.from(p, 'utf8').toString('hex')}`).toString('base64');
+  const dec = (c) => {
+    const s = Buffer.from(c, 'base64').toString('utf8');
+    return s.startsWith('ENC:') ? Buffer.from(s.slice(4), 'hex').toString('utf8') : '';
+  };
+  return {
+    calls,
+    protect: async (list) => { calls.protect++; return list.map(enc); },
+    unprotect: async (list) => { calls.unprotect++; return list.map(dec); },
+  };
+}
+
+test('createAiProvidersStore masks keys in list(), preserves key on edit, and persists atomically', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   assert.deepEqual(parseModelRef('p1::gpt-4o'), { providerId: 'p1', model: 'gpt-4o' });
   assert.equal(formatModelRef('p1', 'gpt-4o'), 'p1::gpt-4o');
-  assert.equal(maskApiKey('sk-1234567890abcd'), 'sk-1…abcd');
+  assert.equal(maskApiKey('sk-1234567890abcd'), '••••abcd');
+  assert.equal(maskApiKey('sk-12345'), '••••');
 
-  const store = createAiProvidersStore(dir);
-  const created = store.upsert({
+  const crypto = fakeCrypto();
+  const store = createAiProvidersStore(dir, { crypto });
+  const created = await store.upsert({
     name: 'OpenRouter',
     protocol: 'openai',
     baseUrl: 'https://openrouter.ai/api/v1',
@@ -257,11 +274,11 @@ test('createAiProvidersStore masks keys in list(), preserves key on edit, and pe
   assert.equal(created.ok, true);
   assert.equal(created.provider.apiKey, undefined);
   assert.equal(created.provider.hasApiKey, true);
-  assert.equal(created.provider.apiKeyPreview, 'sk-o…9999');
+  assert.equal(created.provider.apiKeyPreview, '••••9999');
   assert.deepEqual(created.provider.models, ['anthropic/claude-sonnet-4', 'deepseek/deepseek-chat']);
 
   // Edit without passing apiKey keeps existing secret
-  const updated = store.upsert({
+  const updated = await store.upsert({
     id: created.provider.id,
     name: 'OpenRouter Pro',
     protocol: 'openai',
@@ -270,15 +287,176 @@ test('createAiProvidersStore masks keys in list(), preserves key on edit, and pe
     models: ['anthropic/claude-sonnet-4'],
   });
   assert.equal(updated.ok, true);
-  assert.equal(store.getRaw(created.provider.id).apiKey, 'sk-or-v1-secret9999');
+  assert.equal((await store.getRaw(created.provider.id)).apiKey, 'sk-or-v1-secret9999');
 
   // resolveTarget returns raw provider
-  const resolved = store.resolveTarget(`${created.provider.id}::anthropic/claude-sonnet-4`);
+  const resolved = await store.resolveTarget(`${created.provider.id}::anthropic/claude-sonnet-4`);
   assert.equal(resolved.ok, true);
   assert.equal(resolved.provider.apiKey, 'sk-or-v1-secret9999');
 
   // Remove
-  assert.deepEqual(store.remove(created.provider.id), { ok: true, removed: true });
+  assert.deepEqual(await store.remove(created.provider.id), { ok: true, removed: true });
   assert.deepEqual(store.list(), []);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('API keys are encrypted at rest, decrypted once, and plaintext files are migrated (I2)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'ai-providers.json');
+
+  // An old plaintext file.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'p1', name: 'Old', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-plain-old-key-1234', models: [] },
+    { id: 'p2', name: 'Local', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '', models: [] },
+  ] }));
+  const crypto = fakeCrypto();
+  const store = createAiProvidersStore(dir, { crypto });
+  assert.equal(store.list()[0].apiKeyPreview, '••••1234');
+  assert.equal((await store.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  let disk = fs.readFileSync(file, 'utf8');
+  assert.ok(!disk.includes('sk-plain-old-key-1234'), 'migrated file has no plaintext key');
+  assert.ok(!fs.readFileSync(`${file}.bak`, 'utf8').includes('sk-plain-old-key-1234'), 'backup has no plaintext key');
+  const rec = JSON.parse(disk).providers.find((p) => p.id === 'p1');
+  assert.equal(rec.enc, 'dpapi');
+  assert.equal(rec.keyHint, '1234');
+  assert.equal(JSON.parse(disk).providers.find((p) => p.id === 'p2').enc, undefined);
+
+  // New keys are stored encrypted.
+  const r = await store.upsert({ name: 'New', protocol: 'anthropic', apiKey: 'sk-ant-brand-new-5678' });
+  assert.equal(r.ok, true);
+  disk = fs.readFileSync(file, 'utf8');
+  assert.ok(!disk.includes('sk-ant-brand-new-5678'));
+
+  // A fresh process decrypts once and then uses the in-memory cache.
+  const crypto2 = fakeCrypto();
+  const store2 = createAiProvidersStore(dir, { crypto: crypto2 });
+  assert.equal((await store2.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  assert.equal((await store2.getRaw('p1')).apiKey, 'sk-plain-old-key-1234');
+  assert.equal((await store2.getRaw(r.provider.id)).apiKey, 'sk-ant-brand-new-5678');
+  assert.equal(crypto2.calls.protect, 0);
+  assert.equal(crypto2.calls.unprotect, 2);
+  assert.equal(store2.list().find((p) => p.id === r.provider.id).apiKeyPreview, '••••5678');
+
+  // Undecryptable ciphertext reads as "no key" and is not retried on every call.
+  const broken = { calls: { unprotect: 0 }, protect: async (l) => l.map(() => 'QUJD'), unprotect: async (l) => { broken.calls.unprotect++; return l.map(() => ''); } };
+  const store3 = createAiProvidersStore(dir, { crypto: broken });
+  assert.equal((await store3.getRaw('p1')).apiKey, '');
+  await store3.getRaw('p1');
+  assert.equal(broken.calls.unprotect, 1);
+
+  // Encryption failure refuses to save instead of writing plaintext.
+  const failing = createAiProvidersStore(dir, { crypto: { protect: async () => { throw new Error('x'); }, unprotect: async (l) => l } });
+  const f = await failing.upsert({ name: 'F', protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-should-not-land' });
+  assert.equal(f.code, 'key-encrypt-failed');
+  assert.ok(!fs.readFileSync(file, 'utf8').includes('sk-should-not-land'));
+});
+
+test('a corrupt providers file is kept aside, not overwritten (M3)', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-prov-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'ai-providers.json'), '{broken');
+  const store = createAiProvidersStore(dir, { crypto: null });
+  assert.deepEqual(store.list(), []);
+  assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('ai-providers.json.corrupt-')).length, 1);
+});
+
+test('I3: remote endpoints must be https and public; loopback http stays allowed', async () => {
+  const { isBlockedAddress, isLoopbackAddress } = await import('../lib/ai-provider.mjs');
+  const v = (baseUrl) => validateAiEndpoint({ protocol: 'openai', baseUrl, apiKey: 'k' });
+  assert.equal(v('http://api.openai.com/v1').code, 'insecure-http');
+  for (const u of ['https://192.168.1.1/cgi-bin', 'https://10.0.0.8/v1', 'https://172.20.0.1/v1', 'https://169.254.169.254/latest',
+    'https://[fd00::1]/v1', 'https://[fe80::1]/v1', 'https://0.0.0.0/v1', 'https://[::ffff:127.0.0.1]/v1',
+    'https://foo.localhost/v1', 'https://100.64.0.1/v1']) {
+    assert.equal(v(u).code, 'blocked-address', u);
+  }
+  assert.equal(v('http://127.0.0.1:11434/v1').ok, true);
+  assert.equal(v('http://localhost:1234/v1').ok, true);
+  assert.equal(v('http://[::1]:1234/v1').ok, true);
+  assert.equal(v('https://api.example.com/v1').ok, true);
+  assert.equal(v('https://8.8.8.8/v1').ok, true);
+  assert.equal(v('https://2130706433/v1').isLoopback, true, 'numeric form normalizes to 127.0.0.1');
+  assert.equal(isBlockedAddress('::ffff:10.0.0.1'), true);
+  assert.equal(isBlockedAddress('2606:4700::1111'), false);
+  assert.equal(isBlockedAddress('not-an-ip'), true);
+  assert.equal(isLoopbackAddress('127.0.0.5'), true);
+  assert.equal(isLoopbackAddress('::1'), true);
+  assert.equal(isLoopbackAddress('10.0.0.1'), false);
+});
+
+test('I3: guarded lookup rejects private answers and keeps the checked address', async () => {
+  const { createGuardedLookup } = await import('../lib/ai-provider.mjs');
+  const fake = (answers) => (_h, _o, cb) => cb(null, answers);
+  const run = (lk, opts) => new Promise((resolve) => lk('x.example', opts, (err, a, f) => resolve({ err, a, f })));
+  let r = await run(createGuardedLookup({ lookup: fake([{ address: '93.184.216.34', family: 4 }]) }), {});
+  assert.equal(r.err, null);
+  assert.equal(r.a, '93.184.216.34');
+  assert.equal(r.f, 4);
+  r = await run(createGuardedLookup({ lookup: fake([{ address: '93.184.216.34', family: 4 }]) }), { all: true });
+  assert.deepEqual(r.a, [{ address: '93.184.216.34', family: 4 }]);
+  for (const bad of ['10.0.0.5', '169.254.169.254', '127.0.0.1', 'fd12::1', '::ffff:192.168.0.1']) {
+    r = await run(createGuardedLookup({ lookup: fake([{ address: bad, family: bad.includes(':') ? 6 : 4 }]) }), {});
+    assert.equal(r.err?.code, 'EBLOCKED', bad);
+  }
+  r = await run(createGuardedLookup({ lookup: fake([{ address: '93.184.216.34', family: 4 }, { address: '10.0.0.1', family: 4 }]) }), {});
+  assert.equal(r.err?.code, 'EBLOCKED', 'one private answer poisons the set');
+  r = await run(createGuardedLookup({ lookup: fake([{ address: '93.184.216.34', family: 4 }]), loopbackOnly: true }), {});
+  assert.equal(r.err?.code, 'EBLOCKED');
+  r = await run(createGuardedLookup({ lookup: fake([{ address: '::1', family: 6 }]), loopbackOnly: true }), {});
+  assert.equal(r.a, '::1');
+});
+
+test('I3/M2: pinned fetch talks to loopback, caps response size, and refuses unsafe targets before connecting', async (t) => {
+  const http = await import('node:http');
+  const { createPinnedFetch } = await import('../lib/ai-provider.mjs');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/big') { res.writeHead(200); res.end('x'.repeat(5000)); return; }
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => { res.writeHead(201, { 'x-test': 'yes' }); res.end(JSON.stringify({ method: req.method, body, auth: req.headers.authorization })); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const port = server.address().port;
+  const f = createPinnedFetch({ maxBytes: 1000 });
+  const res = await f(`http://127.0.0.1:${port}/v1/x`, { method: 'POST', headers: { authorization: 'Bearer k' }, body: 'hi' });
+  assert.equal(res.status, 201);
+  assert.equal(res.ok, true);
+  assert.equal(res.headers.get('X-Test'), 'yes');
+  assert.deepEqual(JSON.parse(await res.text()), { method: 'POST', body: 'hi', auth: 'Bearer k' });
+  const big = await f(`http://localhost:${port}/big`);
+  await assert.rejects(big.text(), /vượt quá/);
+
+  let lookups = 0;
+  const g = createPinnedFetch({ lookup: (_h, _o, cb) => { lookups++; cb(null, [{ address: '10.0.0.5', family: 4 }]); } });
+  await assert.rejects(g('https://internal.example.test/v1/models'), (e) => e.code === 'EBLOCKED');
+  assert.equal(lookups, 1);
+  await assert.rejects(g('http://api.example.com/v1'), /https/);
+  await assert.rejects(g('https://169.254.169.254/latest'), /bị chặn/);
+  assert.equal(lookups, 1, 'IP literals and http never reach DNS/connect');
+  const ac = new AbortController();
+  ac.abort(new Error('stop-now'));
+  await assert.rejects(f(`http://127.0.0.1:${port}/v1/x`, { signal: ac.signal }), /stop-now/);
+});
+
+test('I3: error bodies are short and HTML is never echoed; remote cannot redirect to loopback', async () => {
+  const html = await listModels({ protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-12345678' },
+    { fetcher: async () => jsonRes('<html><title>Router admin</title>secret</html>', 500) });
+  assert.equal(html.error, 'HTTP 500');
+  const long = await listModels({ protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-12345678' },
+    { fetcher: async () => jsonRes({ error: { message: 'e'.repeat(1000) } }, 400) });
+  assert.ok(long.error.length <= 220);
+  const redir = await listModels({ protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-12345678' },
+    { fetcher: async () => jsonRes('', 302, { location: 'http://127.0.0.1:8080/admin' }) });
+  assert.equal(redir.ok, false);
+  const redir2 = await listModels({ protocol: 'openai', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-12345678' },
+    { fetcher: async () => jsonRes('', 302, { location: 'https://localhost:8443/admin' }) });
+  assert.equal(redir2.ok, false);
+});
+
+test('N-m4: IPv4-compatible, IPv4-translated and 6to4 IPv6 forms are blocked', async () => {
+  const { isBlockedAddress } = await import('../lib/ai-provider.mjs');
+  for (const a of ['::7f00:1', '::a9fe:a9fe', '::ffff:0:a00:1', '2002:c0a8:101::1']) assert.equal(isBlockedAddress(a), true, a);
+  for (const a of ['2606:4700::1111', '::ffff:8.8.8.8', '2001:4860:4860::8888']) assert.equal(isBlockedAddress(a), false, a);
+  assert.equal(validateAiEndpoint({ protocol: 'openai', baseUrl: 'https://[::a9fe:a9fe]/v1', apiKey: 'k' }).code, 'blocked-address');
 });

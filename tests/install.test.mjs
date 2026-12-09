@@ -92,7 +92,9 @@ import { installShortcuts, revertShortcuts, setDebugFlag, SET_SCRIPT, LIST_SCRIP
 import { main as uninstallMain } from '../scripts/uninstall.mjs';
 import { main as installMain } from '../scripts/install.mjs';
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lite-sc-'));
+const tmpDirs = [];
+const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lite-sc-')); tmpDirs.push(d); return d; };
+test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 const listRunner = (infos, onSet = () => {}) => async (script, env) => {
   if (script === LIST_SCRIPT) return JSON.stringify(infos);
   onSet(env);

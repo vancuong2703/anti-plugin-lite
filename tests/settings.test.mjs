@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULTS, CONTEXT_LIMITS, QUOTA_POLL_SECONDS, DEFAULT_RING_COLOR, normalizeSettings, createSettingsStore } from '../lib/settings.mjs';
+const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agy-lite-'));
+const tmp = () => mkTmp(path.join(os.tmpdir(), 'agy-lite-'));
 
 test('defaults match spec', () => {
   assert.deepEqual(normalizeSettings({}), DEFAULTS);

@@ -152,6 +152,15 @@ export function subagentSubtitle(st) {
   return s;
 }
 
+// Readable subagent name: annotations.title -> summary -> "Subagent N"; never a full id.
+export function subagentDisplayName(state, id, index = 0) {
+  const e = state?.trajectorySummaries?.summaries?.[id];
+  const t = String(e?.annotations?.title || '').trim() || String(e?.summary || '').trim();
+  if (t) return t;
+  if (e || id == null) return `Subagent ${index + 1}`;
+  return String(id).slice(0, 8);
+}
+
 export const contextPopoverFeature = {
   id: 'context-popover',
   settingKey: 'composerBar',
@@ -206,27 +215,35 @@ export const contextPopoverFeature = {
         const id = currentConversationId(globalThis.location?.pathname);
         if (!id) throw new Error('Không có hội thoại đang mở');
         let state = null;
+        let stateErr = null;
         if (withTokenStats || !nativeCw) {
-          state = await ctx.rpc.call('session.state', { id });
+          try { state = await ctx.rpc.call('session.state', { id }); } catch (e) { stateErr = e; }
         }
         let subs = null;
         let stats = {};
+        let subsErr = null;
+        let state2 = null;
         if (withSubagents) {
-          let state2 = null;
           try { state2 = ctx.caps?.store?.getState?.(); } catch { /* ignore */ }
           subs = listSubagents(state2, id).slice(0, MAX_IDS);
           if (subs.length) {
-            const res = await ctx.rpc.call('subagents.stats', { ids: subs.map((s) => s.id) });
-            stats = res?.items ?? {};
+            try {
+              const res = await ctx.rpc.call('subagents.stats', { ids: subs.map((s) => s.id) });
+              stats = res?.items ?? {};
+            } catch (e) { subsErr = e; }
           }
         }
+        if (my !== seq) return;
+        if (stateErr && subsErr) throw stateErr;
         if (my !== seq) return;
         const cw = nativeCw ?? fallbackContextUsage(state);
         const out = [];
         if (cw) out.push(renderContextSection(cw));
 
         const extra = [];
-        if (withTokenStats) {
+        if (withTokenStats && stateErr) {
+          extra.push(heading('Token của hội thoại này'), note(`Lỗi: ${stateErr?.message ?? stateErr}`));
+        } else if (withTokenStats) {
           const t = state?.totals ?? {};
           extra.push(
             heading('Token của hội thoại này'),
@@ -239,11 +256,12 @@ export const contextPopoverFeature = {
         if (subs) {
           extra.push(heading('Subagent'));
           if (!subs.length) extra.push(note('Không có subagent.'));
-          for (const s of subs) {
+          if (subsErr) extra.push(note(`Lỗi: ${subsErr?.message ?? subsErr}`));
+          for (const [si, s] of subs.entries()) {
             const st = stats[s.id];
             const item = node('div', 'flex flex-col px-1 py-0.5');
             item.append(
-              node('span', 'text-sm', `${st?.shortModel || '?'} · ${s.title}`),
+              node('span', 'text-sm', `${st?.shortModel || '?'} · ${subagentDisplayName(state2, s.id, si)}`),
               node('span', 'text-sm text-muted-foreground', subagentSubtitle(st)),
             );
             extra.push(item);

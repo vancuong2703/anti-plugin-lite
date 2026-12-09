@@ -63,6 +63,20 @@ test('resolveCapabilities populates cascadeSchema and lexical when scope has nat
   assert.equal(r.caps.cascadeSchema.segmentName, 'ogd');
   assert.ok(r.caps.lexical);
   assert.equal(r.caps.lexical.HU, scope.IN);
-  assert.deepEqual(r.missing, ['service', 'store', 'router']);
+  assert.deepEqual(r.missing, ['service', 'quota', 'store', 'router']);
+  resetNativeSymbolsCache();
+});
+
+test('getNativeSymbols does not cache incomplete results (E1)', () => {
+  resetNativeSymbolsCache();
+  const scope = makeFakeScope();
+  const lateLN = scope.oB;
+  delete scope.oB;
+  const first = getNativeSymbols(scope);
+  assert.equal(first.LN, null);
+  scope.oB = lateLN; // lazy chunk loaded later
+  const second = getNativeSymbols(scope);
+  assert.equal(second.LN, lateLN);
+  assert.equal(getNativeSymbols(scope), second); // complete -> cached
   resetNativeSymbolsCache();
 });

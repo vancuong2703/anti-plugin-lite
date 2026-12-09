@@ -14,7 +14,7 @@ test('projectAccountRecovery predicts 100% recovery for signed-out accounts acro
   const resetWeek = new Date(t0 + 4 * DAY).toISOString();
 
   const acc = {
-    email: 'diangucvvvvv@gmail.com',
+    email: 'user@example.com',
     status: 'signed_out',
     signedOutAt: t0,
     groups: [
@@ -106,4 +106,17 @@ test('createAccountHistoryStore tracks sign-in, sign-out, account switch, sortin
   assert.deepEqual(store.remove('a@gmail.com'), { ok: true, removed: true });
   assert.equal(store.list(t0 + 2 * HOUR).history.length, 1);
   assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('a corrupt account history file is kept aside, not overwritten (M3)', async (t) => {
+  const fsm = await import('node:fs');
+  const osm = await import('node:os');
+  const pathm = await import('node:path');
+  const { createAccountHistoryStore: mk } = await import('../lib/account-history.mjs');
+  const dir = fsm.mkdtempSync(pathm.join(osm.tmpdir(), 'agy-acc-'));
+  t.after(() => fsm.rmSync(dir, { recursive: true, force: true }));
+  fsm.writeFileSync(pathm.join(dir, 'account-history.json'), '{broken');
+  const store = mk(dir);
+  assert.equal(store.list().active, null);
+  assert.equal(fsm.readdirSync(dir).filter((f) => f.startsWith('account-history.json.corrupt-')).length, 1);
 });

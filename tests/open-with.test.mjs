@@ -9,6 +9,8 @@ import {
   openFileWithApp,
   revealInExplorer,
   readLocalFileForAttach,
+  isSafeForDefaultApp,
+  launchDetached,
 } from '../lib/open-with.mjs';
 
 test('parseFileUri parses Windows drive paths and line/col anchors, rejects remote/non-file URIs', () => {
@@ -48,7 +50,7 @@ test('buildOpenWithArgv formats exact Windows CLI flags for each editor/terminal
   assert.deepEqual(buildOpenWithArgv({ style: 'zed' }, f, { line: 10 }), ['C:\\work\\a.ts:10']);
   assert.deepEqual(buildOpenWithArgv({ style: 'jetbrains' }, f, { line: 10, column: 2 }), ['--line', '10', '--column', '2', f]);
   assert.deepEqual(buildOpenWithArgv({ style: 'vs' }, f, {}), ['/Edit', f]);
-  assert.deepEqual(buildOpenWithArgv({ style: 'terminal-wt' }, f, {}), ['-d', 'C:\\work']);
+  assert.deepEqual(buildOpenWithArgv({ style: 'terminal-wt' }, f, {}), ['-d', '.']);
   assert.deepEqual(buildOpenWithArgv({ style: 'terminal-gitbash' }, f, {}), ['--cd=C:\\work']);
   assert.deepEqual(buildOpenWithArgv({ style: 'terminal-wsl' }, f, {}), ['--cd', 'C:\\work']);
 });
@@ -85,7 +87,12 @@ test('openFileWithApp & revealInExplorer enforce security guards and clean GUI e
   assert.equal(spawned[0].opts.env.ANTIGRAVITY_CSRF_TOKEN, undefined);
   assert.equal(spawned[0].opts.env.KEEP, 'yes');
 
-  assert.throws(() => openFileWithApp('file:///C:/work/a.exe', 'default', { apps, stat, spawn, env }), /RUNNABLE_FILE_BLOCKED/);
+  // I9: a non-allowlisted type is revealed in Explorer instead of opened.
+  const n0 = spawned.length;
+  assert.deepEqual(openFileWithApp('file:///C:/work/a.exe', 'default', { apps, stat, spawn, env }), { ok: true, revealed: true });
+  assert.equal(spawned[n0].cmd, 'explorer.exe');
+  assert.match(spawned[n0].args[0], /^\/select,/);
+  spawned.splice(n0);
   assert.throws(() => openFileWithApp('file:///C:/work/a.ts', 'nope', { apps, stat, spawn, env }), /UNKNOWN_APP/);
   assert.throws(() => openFileWithApp('file:///C:/work/a&b.ts', 'cmdwrap', { apps, stat, spawn, env }), /UNSAFE_CMD_ARG/);
 

@@ -103,6 +103,7 @@ test('mount: panel placed after listbox parent, debounce, excludeIds, stale igno
     await sleep(150);
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0], { m: 'search.query', p: { query: 'foo', scope: 'all', excludeIds: ['sub1'] } });
+    assert.match(panel.textContent, /Đang tìm…/);
 
     // second query supersedes the first; the old reply is dropped
     t.input.value = 'foox'; t.fastpick.listeners.input[0]({});

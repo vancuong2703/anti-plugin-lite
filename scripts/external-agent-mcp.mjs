@@ -61,6 +61,31 @@ export const TOOLS = [
   },
 ];
 
+const SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+const optStr = (v, max) => v === undefined || v === null || (typeof v === 'string' && v.length <= max);
+const optInt = (v) => v === undefined || v === null || Number.isFinite(v);
+
+/** Same limits as the page RPC (M5). Returns an error string, or '' when the arguments are fine. */
+export function validateToolArgs(name, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments must be an object';
+  if (name === 'external_ask') {
+    if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > 64000) return 'prompt must be 1..64000 chars';
+    if (!optStr(args.target, 240) || !optStr(args.systemPrompt, 16000) || !optInt(args.timeoutMs)) return 'invalid target/systemPrompt/timeoutMs';
+    return '';
+  }
+  if (name === 'external_worker_run') {
+    if (!args.waitOnly && (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > 64000)) return 'prompt must be 1..64000 chars';
+    if (args.sessionId !== undefined && args.sessionId !== null && args.sessionId !== '' && (typeof args.sessionId !== 'string' || !SESSION_ID_RE.test(args.sessionId))) return 'invalid sessionId';
+    if (args.waitOnly && !SESSION_ID_RE.test(String(args.sessionId || ''))) return 'waitOnly needs sessionId';
+    if (!optStr(args.target, 240) || !optStr(args.role, 80) || !optStr(args.permission, 32)) return 'invalid target/role/permission';
+    if (!optStr(args.cwd, 1024) || (typeof args.cwd === 'string' && args.cwd && !path.isAbsolute(args.cwd))) return 'cwd must be an absolute path';
+    if (!optInt(args.maxSteps) || !optInt(args.timeoutMs) || !optInt(args.waitMs)) return 'invalid numeric argument';
+    if (args.waitOnly !== undefined && typeof args.waitOnly !== 'boolean') return 'waitOnly must be boolean';
+    return '';
+  }
+  return '';
+}
+
 function toolResult(payload) {
   return { content: [{ type: 'text', text: JSON.stringify(payload) }] };
 }
@@ -71,13 +96,13 @@ export function createMcpHandler({ runner, providersStore, settingsStore, versio
     const enabled = s.enabled !== false && s.externalModels !== false && s.externalSubagents !== false;
 
     if (name === 'external_list_workers') {
-      const sessions = runner.listSessions();
+      const sessions = runner.listSessions().map(({ messages, ...rest }) => rest);
       return toolResult({
         ok: true,
         enabled,
         mode: s.externalMode,
         defaultTarget: s.externalDefaultModel || '',
-        permissionCeiling: s.externalPermission || 'workspace-write',
+        permissionCeiling: s.externalPermission || 'read-only',
         providers: providersStore.list(),
         activeWorkers: sessions.filter((w) => w.status === 'running'),
         recentWorkers: sessions.filter((w) => w.status !== 'running').slice(0, 10),
@@ -92,13 +117,18 @@ export function createMcpHandler({ runner, providersStore, settingsStore, versio
       });
     }
 
+    const invalid = validateToolArgs(name, args);
+    if (invalid) return toolResult({ ok: false, code: 'invalid-arguments', error: invalid });
+
     if (name === 'external_ask') {
-      const res = await runner.ask(args);
+      const { prompt, target, systemPrompt, timeoutMs } = args;
+      const res = await runner.ask({ prompt, target, systemPrompt, timeoutMs });
       return toolResult(res);
     }
 
     if (name === 'external_worker_run') {
-      const res = await runner.runSession(args);
+      const { prompt, target, sessionId, cwd, role, permission, maxSteps, timeoutMs, waitMs, waitOnly } = args;
+      const res = await runner.runSession({ prompt, target, sessionId, cwd, role, permission, maxSteps, timeoutMs, waitMs, waitOnly });
       return toolResult(res);
     }
 
@@ -148,7 +178,6 @@ function startStdioServer() {
   const runner = createExternalRunner({ dataDir, providersStore, settingsStore });
   const handle = createMcpHandler({ runner, providersStore, settingsStore });
 
-  let buf = Buffer.alloc(0);
   let useContentLength = false;
 
   const writeMsg = (obj) => {
@@ -164,33 +193,68 @@ function startStdioServer() {
   const dispatch = (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
-    Promise.resolve(handle(msg)).then((reply) => {
-      if (reply) writeMsg(reply);
-    });
+    Promise.resolve()
+      .then(() => handle(msg))
+      .then((reply) => { if (reply) writeMsg(reply); })
+      .catch((e) => { try { process.stderr.write(`[agy-lite-mcp] ${e?.message || e}\n`); } catch { /* ignore */ } });
   };
 
-  process.stdin.on('data', (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
+  const reader = createFrameReader(dispatch, { onContentLength: () => { useContentLength = true; } });
+  process.stdin.on('data', reader);
+  process.stdout.on('error', () => { /* EPIPE: client went away */ });
+  process.on('uncaughtException', (e) => { try { process.stderr.write(`[agy-lite-mcp] ${e?.stack || e}\n`); } catch { /* ignore */ } });
+  process.on('unhandledRejection', (e) => { try { process.stderr.write(`[agy-lite-mcp] ${e?.stack || e}\n`); } catch { /* ignore */ } });
+}
+
+export const MAX_FRAME_BYTES = 1024 * 1024;
+
+/**
+ * Stdio framing (Content-Length or newline-delimited JSON). Only the header slice is decoded per
+ * message, and the buffer is capped: an oversized message is dropped (M5).
+ */
+export function createFrameReader(onMessage, { maxBytes = MAX_FRAME_BYTES, onContentLength = () => {} } = {}) {
+  let buf = Buffer.alloc(0);
+  let skip = 0; // bytes of an oversized Content-Length body still to discard
+  return function onData(chunk) {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : Buffer.from(chunk);
     for (;;) {
-      const str = buf.toString('utf8');
-      const clMatch = str.match(/^Content-Length:\s*(\d+)\r?\n\r?\n/i);
+      if (skip) {
+        const n = Math.min(skip, buf.length);
+        skip -= n;
+        buf = buf.subarray(n);
+        if (skip) return;
+      }
+      if (!buf.length) return;
+      const head = buf.subarray(0, Math.min(buf.length, 64)).toString('latin1');
+      const clMatch = /^Content-Length:\s*(\d{1,10})\r?\n\r?\n/i.exec(head);
       if (clMatch) {
-        useContentLength = true;
-        const headerLen = Buffer.byteLength(clMatch[0], 'utf8');
+        onContentLength();
+        const headerLen = clMatch[0].length;
         const bodyLen = Number(clMatch[1]);
-        if (buf.length < headerLen + bodyLen) break;
+        if (bodyLen > maxBytes) {
+          buf = buf.subarray(headerLen);
+          skip = bodyLen;
+          continue;
+        }
+        if (buf.length < headerLen + bodyLen) return;
         const body = buf.subarray(headerLen, headerLen + bodyLen).toString('utf8');
         buf = buf.subarray(headerLen + bodyLen);
-        dispatch(body);
+        onMessage(body);
         continue;
       }
+      const lower = head.toLowerCase();
+      const headerPrefix = lower.startsWith('content-length') || 'content-length'.startsWith(lower);
+      if (headerPrefix && buf.length < 64) return; // header still arriving
       const nl = buf.indexOf(0x0a);
-      if (nl === -1) break;
-      const line = buf.subarray(0, nl).toString('utf8').trim();
+      if (nl === -1) {
+        if (buf.length > maxBytes) buf = Buffer.alloc(0);
+        return;
+      }
+      const line = nl > maxBytes ? '' : buf.subarray(0, nl).toString('utf8').trim();
       buf = buf.subarray(nl + 1);
-      if (line) dispatch(line);
+      if (line) onMessage(line);
     }
-  });
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

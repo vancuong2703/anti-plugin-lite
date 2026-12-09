@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRpc } from '../lib/rpc.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
+import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
+const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
 const mk = () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);
-  return { settings, rpc: createRpc({ settings, appData: d }) };
+  return { settings, rpc: createRpc({ settings, appData: d, deps: { confirmNative: async () => false } }) };
 };
 
 test('health and settings', async () => {
@@ -41,7 +43,7 @@ test('disabled gates everything but health/settings', async () => {
 const mkDeps = () => {
   const calls = [];
   const rec = (n, ret) => (...a) => { calls.push([n, ...a]); return ret; };
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);
   const deps = {
     usageStats: rec('usage', Promise.resolve({ ok: 1 })),
@@ -53,6 +55,8 @@ const mkDeps = () => {
     revealInExplorer: rec('reveal', { ok: true }),
     parseFileUri: rec('parseFileUri', { filePath: 'C:\\a.txt' }),
     readLocalFileForAttach: rec('attach', { ok: true, mode: 'mention', kind: 'file' }),
+    confirmNative: async () => true,
+    providersStore: createAiProvidersStore(path.join(d, 'data'), { crypto: null }),
   };
   return { calls, settings, appData: d, rpc: createRpc({ settings, appData: d, deps }) };
 };

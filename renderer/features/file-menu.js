@@ -1,6 +1,7 @@
 // Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-ui.js (file context menu & attach)
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { providerValues } from '../core/bindings.js';
+import { currentConversationId } from '../core/conversation.js';
 
 const MENU_ATTR = 'data-agy-lite-file-menu';
 const SUBMENU_ATTR = 'data-agy-lite-file-open-with-menu';
@@ -174,9 +175,16 @@ export const fileMenuFeature = {
   settingKey: 'fileMenu',
   requires: [],
   mount(ctx) {
+    const withCid = (p) => {
+      const cid = currentConversationId(globalThis.location?.pathname);
+      return cid ? { ...p, conversationId: cid } : p;
+    };
+    const isDenied = (err) => /PATH_NOT_ALLOWED|PATH_DENIED/.test(String(err?.message ?? err));
+    const DENIED_MSG = 'Không có quyền với file ngoài workspace.';
     const callRpc = (m, p) => (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc.call(m, p));
     const removeStyle = injectStyle('file-menu', CSS);
     let menuEl = null;
+    let anchorEl = null;
     let submenuEl = null;
     let toastEl = null;
     let toastTimer = null;
@@ -253,10 +261,12 @@ export const fileMenuFeature = {
             ev.stopPropagation();
             closeMenu();
             try {
-              await callRpc('file.openWith', { uri: hit.uri, appId: app.id });
+              const r = await callRpc('file.openWith', withCid({ uri: hit.uri, appId: app.id }));
+              if (r?.revealed) showToast('Loại file này không mở trực tiếp được; đã mở thư mục chứa file.');
             } catch (err) {
               const msg = String(err?.message ?? err);
-              showToast(msg.includes('RUNNABLE_FILE_BLOCKED')
+              if (isDenied(err)) showToast(DENIED_MSG);
+              else showToast(msg.includes('RUNNABLE_FILE_BLOCKED')
                 ? 'Chặn mở trực tiếp tệp thực thi bằng ứng dụng mặc định.'
                 : 'Không thể mở file bằng ứng dụng đã chọn.');
             }
@@ -273,6 +283,7 @@ export const fileMenuFeature = {
     }
 
     function openMenu(hit, x, y) {
+      anchorEl = hit?.el ?? null;
       closeMenu();
       const menu = el('div', { class: POPOVER_CLASS, role: 'menu', [MENU_ATTR]: '' });
       const pos = clampPosition(x, y, 210, 150);
@@ -288,12 +299,12 @@ export const fileMenuFeature = {
           ev.stopPropagation();
           closeMenu();
           try {
-            const info = await callRpc('file.attach', { uri: hit.uri });
+            const info = await callRpc('file.attach', withCid({ uri: hit.uri }));
             const res = await attachFileToComposer(info, hit.el, ctx.caps.lexical);
             if (!res.ok) showToast('Không thể đính kèm vào ô nhập chat.');
             else showToast('Đã đính kèm vào chat.');
-          } catch {
-            showToast('Không thể đính kèm file.');
+          } catch (err) {
+            showToast(isDenied(err) ? DENIED_MSG : 'Không thể đính kèm file.');
           }
         },
       }, iconSvg(ICONS.attach), 'Đính kèm vào chat');
@@ -324,9 +335,9 @@ export const fileMenuFeature = {
           ev.stopPropagation();
           closeMenu();
           try {
-            await callRpc('file.reveal', { uri: hit.uri });
-          } catch {
-            showToast('Không thể mở thư mục chứa file.');
+            await callRpc('file.reveal', withCid({ uri: hit.uri }));
+          } catch (err) {
+            showToast(isDenied(err) ? DENIED_MSG : 'Không thể mở thư mục chứa file.');
           }
         },
       }, iconSvg(ICONS.reveal), 'Mở thư mục chứa file');
@@ -379,11 +390,19 @@ export const fileMenuFeature = {
     };
 
     const onDismiss = () => { if (menuEl) closeMenu(); };
+    // Close only on scrolls of the page or an ancestor of the anchor; ignore chat auto-scroll elsewhere.
+    const onScroll = (ev) => {
+      if (!menuEl) return;
+      const t = ev?.target;
+      if (!t || t === document || t === document.documentElement || t === document.body) { closeMenu(); return; }
+      if (t.closest?.(`[${MENU_ATTR}], [${SUBMENU_ATTR}]`)) return;
+      if (anchorEl && typeof t.contains === 'function' && t.contains(anchorEl)) closeMenu();
+    };
 
     document.addEventListener('contextmenu', onContextMenu, true);
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('mousedown', onOutsidePointer, true);
-    document.addEventListener('scroll', onDismiss, true);
+    document.addEventListener('scroll', onScroll, true);
     globalThis.addEventListener?.('resize', onDismiss);
     globalThis.addEventListener?.('blur', onDismiss);
 
@@ -397,7 +416,7 @@ export const fileMenuFeature = {
       document.removeEventListener('contextmenu', onContextMenu, true);
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('mousedown', onOutsidePointer, true);
-      document.removeEventListener('scroll', onDismiss, true);
+      document.removeEventListener('scroll', onScroll, true);
       globalThis.removeEventListener?.('resize', onDismiss);
       globalThis.removeEventListener?.('blur', onDismiss);
     };

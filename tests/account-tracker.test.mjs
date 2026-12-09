@@ -5,11 +5,11 @@ import { readAuthSnapshot, accountTrackerFeature } from '../renderer/features/ac
 test('readAuthSnapshot detects signed-in and signed-out states', () => {
   const s1 = readAuthSnapshot({
     authState: { current: { state: 'signedIn' } },
-    userStatus: { email: 'diangucvvvvv@gmail.com', name: 'cuong', planStatus: { planInfo: { planName: 'Pro' } } },
+    userStatus: { email: 'user@example.com', name: 'Test User', planStatus: { planInfo: { planName: 'Pro' } } },
   });
   assert.equal(s1.signedIn, true);
   assert.equal(s1.explicitSignedOut, false);
-  assert.equal(s1.email, 'diangucvvvvv@gmail.com');
+  assert.equal(s1.email, 'user@example.com');
   assert.equal(s1.planName, 'Pro');
 
   const s2 = readAuthSnapshot({ authState: { current: { state: 'signedOut' } }, userStatus: {} });
@@ -28,7 +28,7 @@ test('accountTrackerFeature syncs sign-in with quota, handles quota-updated even
 
   let state = {
     authState: { current: { state: 'signedIn' } },
-    userStatus: { email: 'diangucvvvvv@gmail.com', name: 'cuong', planStatus: { planInfo: { planName: 'Pro' } } },
+    userStatus: { email: 'user@example.com', name: 'Test User', planStatus: { planInfo: { planName: 'Pro' } } },
   };
   const storeSubs = new Set();
   const store = {
@@ -53,13 +53,13 @@ test('accountTrackerFeature syncs sign-in with quota, handles quota-updated even
 
   try {
     const unmount = accountTrackerFeature.mount({
-      caps: { store, service },
+      caps: { store, quota: service },
       rpc: { call: async (m, p) => { synced.push([m, p]); return { ok: true }; } },
     });
 
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(quotaCalls, 1);
-    assert.ok(synced.some(([m, p]) => m === 'accounts.sync' && p.email === 'diangucvvvvv@gmail.com' && p.groups?.length === 1));
+    assert.ok(synced.some(([m, p]) => m === 'accounts.sync' && p.email === 'user@example.com' && p.groups?.length === 1));
 
     // Sign out transition
     state = { authState: { current: { state: 'signedOut' } }, userStatus: {} };

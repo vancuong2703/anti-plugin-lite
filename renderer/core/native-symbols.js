@@ -108,9 +108,16 @@ let cachedSymbols = null;
 
 export function getNativeSymbols(scope = globalThis) {
   if (cachedSymbols && cachedScope === scope) return cachedSymbols;
-  cachedScope = scope;
-  cachedSymbols = resolveNativeSymbols(scope);
-  return cachedSymbols;
+  const syms = resolveNativeSymbols(scope);
+  // Cache only fully-resolved results: symbols in lazily loaded chunks may appear later.
+  if (Object.values(syms).every((v) => v != null)) {
+    cachedScope = scope;
+    cachedSymbols = syms;
+  } else {
+    cachedScope = null;
+    cachedSymbols = null;
+  }
+  return syms;
 }
 
 export function resetNativeSymbolsCache() {

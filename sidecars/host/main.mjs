@@ -22,6 +22,13 @@ const host = createHost({
   dispatch: createRpc({ settings, appData: paths.appData, dataDir: paths.dataDir, version }),
 });
 
+// Last-resort guard (I7): a failed launch or a stray rejection is logged, never fatal.
+const logFatal = (kind) => (e) => {
+  try { process.stderr.write(`[agy-lite] ${kind}: ${e?.stack || e?.message || e}\n`); } catch { /* ignore */ }
+};
+process.on('uncaughtException', logFatal('uncaughtException'));
+process.on('unhandledRejection', logFatal('unhandledRejection'));
+
 const shutdown = () => { host.stop(); process.exit(0); };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

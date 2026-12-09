@@ -38,7 +38,7 @@ export const accountTrackerFeature = {
       const snap = readAuthSnapshot(ctx.caps.store?.getState?.());
       if (!snap.signedIn || !snap.email) return;
       if (!force && quotaFetchedForEmail === snap.email) return;
-      const svc = ctx.caps.service;
+      const svc = ctx.caps.quota;
       if (typeof svc?.retrieveUserQuotaSummary !== 'function') return;
       fetchingQuota = true;
       try {

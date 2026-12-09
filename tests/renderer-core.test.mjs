@@ -120,7 +120,7 @@ test('resolveCapabilities walks fiber providers', () => {
   assert.equal(r.caps.service, service);
   assert.equal(r.caps.store, store);
   assert.deepEqual(r.missing, ['router', 'cascadeSchema', 'lexical']);
-  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'store', 'router', 'cascadeSchema', 'lexical']);
+  assert.deepEqual(resolveCapabilities({ querySelector: () => null }).missing, ['service', 'quota', 'store', 'router', 'cascadeSchema', 'lexical']);
 });
 
 test('resolveCapabilities: router needs navigate and buildRouteTree; settings-button fallback', () => {
@@ -134,7 +134,7 @@ test('resolveCapabilities: router needs navigate and buildRouteTree; settings-bu
   // trigger absent (landing page): found from settings-button only; others stay missing
   const r = resolveCapabilities({ querySelector: (s) => (s.includes('settings-button') ? settings : null) });
   assert.equal(r.caps.router, router);
-  assert.deepEqual(r.missing, ['service', 'store', 'cascadeSchema', 'lexical']);
+  assert.deepEqual(r.missing, ['service', 'quota', 'store', 'cascadeSchema', 'lexical']);
   // only-navigate is skipped
   assert.equal(resolveCapabilities({ querySelector: () => trigger }).caps.router, null);
 });
@@ -174,8 +174,8 @@ test('watchCapabilities: applies once with empty caps when the trigger never app
   const calls = [];
   await watchCapabilities({ doc: { querySelector: () => null }, attempts: 3, sleep: async () => {}, onCaps: (r) => calls.push(r) });
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].caps, { service: null, store: null, router: null, cascadeSchema: null, lexical: null });
-  assert.deepEqual(calls[0].missing, ['service', 'store', 'router', 'cascadeSchema', 'lexical']);
+  assert.deepEqual(calls[0].caps, { service: null, quota: null, store: null, router: null, cascadeSchema: null, lexical: null });
+  assert.deepEqual(calls[0].missing, ['service', 'quota', 'store', 'router', 'cascadeSchema', 'lexical']);
   // alwaysOn feature (no requires) mounts from that apply
   const reg = createFeatureRegistry({ caps: calls[0].caps });
   const m = [];
@@ -255,4 +255,55 @@ test('watchCapabilities: trigger appearing after the initial attempts still reso
   for (let i = 0; i < 20 && calls.length < 2; i++) await new Promise((r) => setImmediate(r));
   assert.equal(calls.length, 2);
   assert.equal(calls[1].service, service);
+});
+
+test('rpc: per-call timeoutMs overrides the default (E7)', async () => {
+  const rpc = createRpcClient({ host: () => {}, timeoutMs: 1000 });
+  const t0 = Date.now();
+  await assert.rejects(rpc.call('health', {}, { timeoutMs: 30 }), /TIMEOUT/);
+  assert.ok(Date.now() - t0 < 500);
+});
+
+test('registry: liveSettingKeys are registered, pushed via onSettings and never remount', () => {
+  const reg = createFeatureRegistry({ caps: {} });
+  let mounts = 0; const pushed = [];
+  reg.register(mk('l', { liveSettingKeys: ['mode'], mount: (c) => { mounts++; c.onSettings((s) => pushed.push(s.mode)); return () => {}; } }));
+  assert.deepEqual(reg.registeredKeys(), ['a', 'mode']);
+  reg.apply({ ...on, mode: 'x' }, {});
+  reg.apply({ ...on, mode: 'y' }, {});
+  assert.equal(mounts, 1);
+  assert.deepEqual(pushed, ['y']);
+});
+
+test('resolveCapabilities: 2.38 single object is service and quota (opts passed through)', () => {
+  const calls = [];
+  const svc = { retrieveUserQuotaSummary: (a) => { calls.push(a); return 'r'; }, forkConversation() {} };
+  const prov = (value, ret) => ({ tag: 10, memoizedProps: { value }, return: ret });
+  const doc = { querySelector: () => ({ __reactFiber$x: { tag: 5, return: prov(svc, null) } }) };
+  const r = resolveCapabilities(doc);
+  assert.equal(r.caps.service, svc);
+  assert.equal(r.caps.quota.retrieveUserQuotaSummary({ forceRefresh: true }), 'r');
+  assert.deepEqual(calls, [{ forceRefresh: true }]);
+  assert.equal(resolveCapabilities(doc).caps.quota, r.caps.quota);
+});
+
+test('resolveCapabilities: 2.39 split - conversation client is service, quota from core.cloudCodeService (boolean)', () => {
+  const calls = [];
+  const cloud = { retrieveUserQuotaSummary: (b) => { calls.push(b); return 'q'; } };
+  const client = { forkConversation() {}, startCascade() {} };
+  const prov = (value, ret) => ({ tag: 10, memoizedProps: { value }, return: ret });
+  const chain = prov({ other: 1 }, prov({ core: { cloudCodeService: cloud }, editor: {} }, prov(client, null)));
+  const doc = { querySelector: () => ({ __reactFiber$x: { tag: 5, return: chain } }) };
+  const r = resolveCapabilities(doc);
+  assert.equal(r.caps.service, client);
+  assert.equal(r.caps.quota.retrieveUserQuotaSummary({ forceRefresh: true }), 'q');
+  assert.equal(r.caps.quota.retrieveUserQuotaSummary({}), 'q');
+  assert.equal(r.caps.quota.retrieveUserQuotaSummary(), 'q');
+  assert.deepEqual(calls, [true, false, false]);
+  assert.equal(resolveCapabilities(doc).caps.quota, r.caps.quota);
+  // quota-only holder without conversation client: service stays missing
+  const doc2 = { querySelector: () => ({ __reactFiber$x: { tag: 5, return: prov({ core: { cloudCodeService: cloud } }, null) } }) };
+  const r2 = resolveCapabilities(doc2);
+  assert.equal(r2.caps.service, null);
+  assert.ok(r2.caps.quota);
 });

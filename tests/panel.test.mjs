@@ -589,8 +589,8 @@ test('accounts page displays active account, signed-out recovering/ready account
       if (method === 'accounts.list') {
         return {
           active: {
-            email: 'diangucvvvvv@gmail.com',
-            name: 'cuong',
+            email: 'user@example.com',
+            name: 'Test User',
             planName: 'Pro',
             status: 'active',
             recoveryState: 'active',
@@ -643,8 +643,8 @@ test('accounts page displays active account, signed-out recovering/ready account
     navBy(panel, 'accounts').click();
     await tick(); await tick();
     assert.equal(title(panel), 'Accounts');
-    assert.ok(find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]'));
-    const activeCard = find(panel, '[data-agy-lite-account-active="diangucvvvvv@gmail.com"]');
+    assert.ok(find(panel, '[data-agy-lite-account-active="user@example.com"]'));
+    const activeCard = find(panel, '[data-agy-lite-account-active="user@example.com"]');
     assert.ok(find(activeCard, '[data-agy-lite-quota-pills]'));
     assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Gemini"]'));
     assert.ok(find(activeCard, '[data-agy-lite-quota-pill="Claude"]'));
@@ -658,5 +658,19 @@ test('accounts page displays active account, signed-out recovering/ready account
     find(panel, '[data-agy-lite-account-del="ready@gmail.com"]').click();
     await tick(); await tick();
     assert.equal(find(panel, '[data-agy-lite-account-row="ready@gmail.com"]'), null);
+  } finally { m.un(); m.restore(); }
+});
+
+test('stats: range pill is compact and loading shows immediately on range change', async () => {
+  const ds = [deferred(), deferred()];
+  let i = 0;
+  const { m, panel } = statsMount(() => ds[i++].p);
+  try {
+    navBy(panel, 'stats').click();
+    assert.match(find(panel, '[data-agy-lite-ranges]').className, /inline-flex w-fit/);
+    ds[0].res(REPLY); await tick(); await tick();
+    assert.doesNotMatch(panel.textContent, /Đang quét/);
+    rangeBtn(panel, 'all').click();
+    assert.match(panel.textContent, /Đang quét…/);
   } finally { m.un(); m.restore(); }
 });

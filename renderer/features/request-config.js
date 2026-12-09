@@ -1,5 +1,6 @@
 // Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-client.js (configureRequest, setStageUpdates)
 import { currentConversationId } from '../core/conversation.js';
+import { resolveService } from '../core/bindings.js';
 
 export const STAGE_UPDATE_RULE = 'During this task, communicate brief visible progress updates in the user-facing response alongside tool calls. Before the first substantial tool action, write one concise sentence explaining the immediate next action and its purpose. After a meaningful finding, change of direction, or a few execution steps, write one or two concise sentences stating the result and next action. These are intermediate updates, not final answers: continue executing the task after each update. Do not narrate every command. Do not put updates only in private thinking, tool summaries, task artifacts, or notify_user. Use the user language. Never invent progress or expose private reasoning.';
 
@@ -141,9 +142,11 @@ export const requestConfigFeature = {
     if (!active) return () => {};
 
     const schema = caps.cascadeSchema;
-    const service = caps.service;
     const scope = ctx.scope ?? globalThis;
     const restorers = [];
+    // After unmount, wrappers that could not be unwound (another layer wrapped on top) stay in place
+    // but become pass-through.
+    let live = true;
 
     // 1. Wrap CascadeConfig resolver on globalThis
     const { resolveName, segmentName, I, Wb } = schema;
@@ -151,6 +154,7 @@ export const requestConfigFeature = {
       const origResolve = scope[resolveName];
       const wrappedResolve = function (...args) {
         const res = origResolve.apply(this, args);
+        if (!live) return res;
         if (args.some((a) => isAutoCommitRequest(a, caps.store))) return res;
         return configureRequest(res, opts, schema);
       };
@@ -158,32 +162,48 @@ export const requestConfigFeature = {
       restorers.push(() => { if (scope[resolveName] === wrappedResolve) scope[resolveName] = origResolve; });
     }
 
-    // 2. Wrap service.sendUserCascadeMessage
-    if (service && typeof service.sendUserCascadeMessage === 'function') {
+    // 2. Wrap service.sendUserCascadeMessage (re-applied if the service object is replaced)
+    const patched = new WeakSet();
+    function patchService(service) {
+      if (!service || typeof service.sendUserCascadeMessage !== 'function' || patched.has(service)) return;
       const origSend = service.sendUserCascadeMessage;
       const wrappedSend = function (payload, ...rest) {
-        try {
-          if (payload && !isAutoCommitRequest(payload, caps.store)) {
-            const base = payload.cascadeConfig
-              ? payload.cascadeConfig
-              : (I?.CascadeConfigSchema && typeof Wb === 'function' ? Wb(I.CascadeConfigSchema, {}) : null);
-            if (base) {
-              const nextConfig = configureRequest(base, opts, schema);
-              return origSend.call(this, { ...payload, cascadeConfig: nextConfig }, ...rest);
+        let next = payload;
+        if (live) {
+          try {
+            if (payload && !isAutoCommitRequest(payload, caps.store)) {
+              const base = payload.cascadeConfig
+                ? payload.cascadeConfig
+                : (I?.CascadeConfigSchema && typeof Wb === 'function' ? Wb(I.CascadeConfigSchema, {}) : null);
+              if (base) {
+                const nextConfig = configureRequest(base, opts, schema);
+                if (nextConfig && nextConfig !== base) next = { ...payload, cascadeConfig: nextConfig };
+              }
             }
-          }
-        } catch { /* fall through to original payload untouched */ }
-        return origSend.call(this, payload, ...rest);
+          } catch { next = payload; /* building the payload failed: send it untouched */ }
+        }
+        // Outside the try: a synchronous throw from the native send must not trigger a second send.
+        return origSend.call(this, next, ...rest);
       };
       service.sendUserCascadeMessage = wrappedSend;
+      patched.add(service);
       restorers.push(() => { if (service.sendUserCascadeMessage === wrappedSend) service.sendUserCascadeMessage = origSend; });
     }
+    patchService(caps.service);
+    const findService = ctx.resolveService ?? (() => resolveService(globalThis.document));
+    const unsubTick = ctx.ticker?.subscribe?.(() => {
+      if (!live) return;
+      let fresh = null;
+      try { fresh = findService(); } catch { fresh = null; }
+      if (fresh) patchService(fresh);
+    });
 
     // 3. Wrap turn segment renderer for inline stage updates while running
     if (opts.stageUpdates && segmentName && typeof scope[segmentName] === 'function' && isWritable(scope, segmentName)) {
       const origSegment = scope[segmentName];
       const wrappedSegment = function (...args) {
         const res = origSegment.apply(this, args);
+        if (!live) return res;
         try {
           const cid = currentConversationId(globalThis.location?.pathname);
           const auto = isAutoCommitRequest(args[0], caps.store) || (cid ? isAutoCommitRequest({ cascadeId: cid }, caps.store) : false);
@@ -197,6 +217,8 @@ export const requestConfigFeature = {
     }
 
     return () => {
+      live = false;
+      unsubTick?.();
       for (const fn of restorers.reverse()) {
         try { fn(); } catch { /* ignore */ }
       }

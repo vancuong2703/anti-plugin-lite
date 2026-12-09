@@ -150,3 +150,69 @@ test('requestConfigFeature injects external orchestrator prompt section only in 
   assert.equal(cfg2.plannerConfig, undefined);
   un2();
 });
+
+test('requestConfigFeature re-patches a replaced service from the ticker (E3)', () => {
+  const scope = { mockResolve: (x) => x };
+  const mk = () => { const sent = []; return { sent, sendUserCascadeMessage: (p) => { sent.push(p); } }; };
+  const s1 = mk();
+  const s2 = mk();
+  let current = s1;
+  let tick = null;
+  const un = requestConfigFeature.mount({
+    scope,
+    settings: { contextLimit: 256000 },
+    caps: { service: s1, store: null, cascadeSchema: schema },
+    ticker: { subscribe: (fn) => { tick = fn; return () => {}; } },
+    resolveService: () => current,
+  });
+  current = s2;
+  tick();
+  tick(); // idempotent
+  s2.sendUserCascadeMessage({ cascadeId: 'c1', cascadeConfig: {} });
+  assert.equal(s2.sent[0].cascadeConfig.checkpointConfig.maxTokenLimit, 256000);
+  un();
+  s2.sendUserCascadeMessage({ cascadeId: 'c1', cascadeConfig: {} });
+  assert.deepEqual(s2.sent[1].cascadeConfig, {});
+});
+
+test('requestConfigFeature sends exactly once when the native send throws synchronously (E3)', () => {
+  let calls = 0;
+  const service = { sendUserCascadeMessage: () => { calls++; throw new Error('boom'); } };
+  requestConfigFeature.mount({
+    scope: {},
+    settings: { contextLimit: 256000 },
+    caps: { service, store: null, cascadeSchema: schema },
+  });
+  assert.throws(() => service.sendUserCascadeMessage({ cascadeId: 'c1', cascadeConfig: {} }), /boom/);
+  assert.equal(calls, 1);
+});
+
+test('requestConfigFeature wrappers are pass-through after unmount when another layer wrapped on top (M8)', () => {
+  const scope = { mockResolve: (x) => ({ raw: x }) };
+  const service = { sendUserCascadeMessage: (p) => p };
+  const un = requestConfigFeature.mount({
+    scope,
+    settings: { contextLimit: 256000 },
+    caps: { service, store: null, cascadeSchema: schema },
+  });
+  const ours = service.sendUserCascadeMessage;
+  const layered = (p) => ours(p);
+  service.sendUserCascadeMessage = layered; // another layer on top
+  const ourResolve = scope.mockResolve;
+  scope.mockResolve = (x) => ourResolve(x);
+  un();
+  assert.equal(service.sendUserCascadeMessage({ cascadeId: 'c', cascadeConfig: {} }).cascadeConfig.checkpointConfig, undefined);
+  assert.equal(scope.mockResolve({}).checkpointConfig, undefined);
+});
+
+test('requestConfigFeature does not attach cascadeConfig when configureRequest fails (M9)', () => {
+  const service = { sendUserCascadeMessage: (p) => p };
+  const badSchema = { ...schema, tc: () => { throw new Error('x'); } };
+  requestConfigFeature.mount({
+    scope: {},
+    settings: { contextLimit: 256000 },
+    caps: { service, store: null, cascadeSchema: badSchema },
+  });
+  const out = service.sendUserCascadeMessage({ cascadeId: 'c' });
+  assert.equal('cascadeConfig' in out, false);
+});

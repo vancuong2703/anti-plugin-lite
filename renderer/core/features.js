@@ -21,6 +21,7 @@ export function createFeatureRegistry(opts) {
   function unmountEntry(e) {
     const fn = e.unmount;
     e.unmount = null;
+    e.onSettings = null;
     if (fn) { try { fn(); } catch { /* ignore */ } }
   }
 
@@ -28,16 +29,21 @@ export function createFeatureRegistry(opts) {
     for (const e of entries.values()) {
       const f = e.feature;
       if (!wanted(f, settings)) { unmountEntry(e); e.missing = []; e.failures = 0; continue; }
-      if (e.unmount && e.sig === extraSig(f, settings)) continue;
+      if (e.unmount && e.sig === extraSig(f, settings)) {
+        // Same signature: live-only keys (liveSettingKeys) are pushed to the mounted feature in place.
+        try { e.onSettings?.(settings); } catch { /* ignore */ }
+        continue;
+      }
       // A secondary setting key changed while mounted: re-mount so the feature re-reads settings.
       if (e.unmount) unmountEntry(e);
+      e.onSettings = null;
       if (e.failures >= MAX_FAILURES) continue;
       const missing = (f.requires ?? []).filter((r) => !opts.caps?.[r]);
       e.missing = missing;
       if (missing.length) continue;
       while (!e.unmount && e.failures < MAX_FAILURES) {
         try {
-          const un = f.mount({ ...ctx, settings });
+          const un = f.mount({ ...ctx, settings, onSettings: (fn) => { e.onSettings = typeof fn === 'function' ? fn : null; } });
           e.unmount = typeof un === 'function' ? un : () => {};
           e.sig = extraSig(f, settings);
         } catch {
@@ -67,7 +73,7 @@ export function createFeatureRegistry(opts) {
   // settingKeys (primary and extra) that some registered feature controls (used by the settings UI).
   function registeredKeys() {
     return [...entries.values()]
-      .flatMap((e) => [e.feature.settingKey, ...(e.feature.extraSettingKeys ?? [])])
+      .flatMap((e) => [e.feature.settingKey, ...(e.feature.extraSettingKeys ?? []), ...(e.feature.liveSettingKeys ?? [])])
       .filter((k) => k != null);
   }
 
