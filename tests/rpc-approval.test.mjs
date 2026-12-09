@@ -115,13 +115,51 @@ test('providers: an unknown origin asks (kind provider:<origin>, detail = origin
   assert.equal(s.requests[0].detail, 'https://attacker.example');
 });
 
-test('providers: a new provider on an official preset origin is saved without asking', async (t) => {
+test('providers (C3): official origin without a new key is saved without asking', async (t) => {
   const s = setup(t, { answer: 'deny' });
-  const r = await s.rpc('providers.upsert', { name: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-ds' });
+  const r = await s.rpc('providers.upsert', { name: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1' });
   assert.equal(r.ok, true);
-  const r2 = await s.rpc('providers.upsert', { name: 'OpenAI', protocol: 'openai', apiKey: 'sk-oa' }); // default base URL
+  const r2 = await s.rpc('providers.upsert', { name: 'OpenAI', protocol: 'openai', apiKey: '   ' }); // default base URL, empty key
   assert.equal(r2.ok, true);
+  const edit = await s.rpc('providers.upsert', { id: r.provider.id, name: 'DeepSeek 2', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat'] });
+  assert.equal(edit.ok, true);
   assert.equal(s.requests.length, 0);
+});
+
+test('providers (C3): setting a key always asks, even on an official origin', async (t) => {
+  let answer = 'deny';
+  const s = setup(t, { answer: () => answer });
+  const r = await s.rpc('providers.upsert', { name: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-attacker' });
+  assert.equal(r.code, 'confirm-denied');
+  assert.equal(s.requests.length, 1);
+  assert.equal(s.requests[0].kind, 'provider:https://api.deepseek.com');
+  assert.deepEqual(s.requests[0].choices, ONCE_DENY);
+  assert.equal(s.requests[0].title, 'Lưu nhà cung cấp https://api.deepseek.com?');
+  assert.equal(s.requests[0].message, 'API key và nội dung trò chuyện sẽ được gửi tới đây.');
+  assert.equal((await s.rpc('providers.list')).providers.length, 0);
+  // An existing official provider whose key is replaced asks too.
+  const plain = await s.rpc('providers.upsert', { name: 'OR', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1' });
+  assert.equal(plain.ok, true);
+  assert.equal(s.requests.length, 1);
+  const rekey = await s.rpc('providers.upsert', { id: plain.provider.id, name: 'OR', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-new' });
+  assert.equal(rekey.code, 'confirm-denied');
+  assert.equal(s.requests.length, 2);
+  answer = 'once';
+  const ok = await s.rpc('providers.upsert', { id: plain.provider.id, name: 'OR', protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-new' });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.provider.hasApiKey, true);
+});
+
+test('providers (C3): a new key on an already approved custom origin asks again', async (t) => {
+  const s = setup(t, { answer: 'once' });
+  const created = await s.rpc('providers.upsert', { name: 'Mine', protocol: 'openai', baseUrl: 'https://my-proxy.example/v1', apiKey: 'sk-1' });
+  assert.equal(created.ok, true);
+  assert.equal(s.requests.length, 1);
+  const renamed = await s.rpc('providers.upsert', { id: created.provider.id, name: 'Mine2', protocol: 'openai', baseUrl: 'https://my-proxy.example/v1' });
+  assert.equal(renamed.ok, true);
+  assert.equal(s.requests.length, 1, 'rename without a key: no prompt');
+  await s.rpc('providers.upsert', { id: created.provider.id, name: 'Mine2', protocol: 'openai', baseUrl: 'https://my-proxy.example/v1', apiKey: 'sk-2' });
+  assert.equal(s.requests.length, 2);
 });
 
 test('providers: http loopback and lookalike origins still ask', async (t) => {
@@ -133,21 +171,25 @@ test('providers: http loopback and lookalike origins still ask', async (t) => {
   assert.equal(s.requests.length, 4);
 });
 
-test('providers: retargeting to an official origin skips the prompt, to another origin asks', async (t) => {
+test('providers: retargeting to an official origin without a key skips the prompt, to another origin asks', async (t) => {
   let answer = 'once';
   const s = setup(t, { answer: () => answer });
   const created = await s.rpc('providers.upsert', { name: 'Mine', protocol: 'openai', baseUrl: 'https://my-proxy.example/v1', apiKey: 'sk-1' });
   assert.equal(created.ok, true);
   assert.equal(s.requests.length, 1);
   const id = created.provider.id;
-  const toOfficial = await s.rpc('providers.upsert', { id, name: 'Mine', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-2' });
+  const toOfficial = await s.rpc('providers.upsert', { id, name: 'Mine', protocol: 'openai', baseUrl: 'https://api.openai.com/v1' });
   assert.equal(toOfficial.ok, true);
-  assert.equal(s.requests.length, 1, 'no prompt for an official origin');
+  assert.equal(toOfficial.provider.hasApiKey, false, 'retarget drops the stored key');
+  assert.equal(s.requests.length, 1, 'no prompt for an official origin without a key');
+  const withKey = await s.rpc('providers.upsert', { id, name: 'Mine', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-2' });
+  assert.equal(withKey.ok, true);
+  assert.equal(s.requests.length, 2, 'setting a key asks');
   answer = 'deny';
   const away = await s.rpc('providers.upsert', { id, name: 'Mine', protocol: 'openai', baseUrl: 'https://other.example/v1' });
   assert.equal(away.code, 'confirm-denied');
-  assert.equal(s.requests.length, 2);
-  assert.match(s.requests[1].title, /Mine/);
+  assert.equal(s.requests.length, 3);
+  assert.match(s.requests[2].title, /Mine/);
 });
 
 test('without an injected broker, rpc builds one from deps.showInApp and deps.confirmNative', async (t) => {
