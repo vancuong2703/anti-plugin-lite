@@ -105,6 +105,10 @@ test('N1: write_file/edit_file refuse git/editor/package-manager config paths (P
     ['write_file', { path: '.gitattributes', content: '* filter=evil' }],
     ['write_file', { path: 'pkg/.npmrc', content: 'x' }],
     ['write_file', { path: '.envrc', content: 'x' }],
+    ['write_file', { path: '.mcp.json', content: '{}' }],
+    ['write_file', { path: '.gemini/settings.json', content: '{}' }],
+    ['write_file', { path: '.agent/rules.md', content: 'x' }],
+    ['write_file', { path: 'proj.code-workspace', content: '{}' }],
     ['edit_file', { path: '.git/config', target: '[core]', replacement: '[core]\n\tsshCommand = calc' }],
     ['write_file', { path: 'ok.txt', content: 'b' }],
   ];
