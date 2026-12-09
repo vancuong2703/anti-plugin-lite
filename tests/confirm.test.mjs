@@ -22,7 +22,7 @@ test('confirmNative passes user text only through base64 env vars and returns tr
   const f = fakeExec('Yes\r\n');
   assert.equal(await confirmNative({ title: 'Agy Lite', message: msg }, { exec: f.exec, platform: 'win32', env: {} }), true);
   const { bin, args, opts } = f.calls[0];
-  assert.equal(bin, 'powershell.exe');
+  assert.match(bin, /^[A-Za-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i, 'absolute path, never a bare name (N-m6)');
   assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
   assert.equal(args[3], CONFIRM_SCRIPT, 'script is a constant');
   assert.ok(!CONFIRM_SCRIPT.includes('Remove-Item'));

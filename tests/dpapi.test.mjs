@@ -24,7 +24,7 @@ test('protectMany sends secrets over stdin only and uses CurrentUser scope', asy
   const out = await protectMany(['sk-secret-1', 'sk-secret-2'], { exec: f.exec });
   assert.equal(out.length, 2);
   const { bin, args, stdin } = f.calls[0];
-  assert.equal(bin, 'powershell.exe');
+  assert.match(bin, /^[A-Za-z]:\\.*\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i, 'absolute path, never a bare name (N-m6)');
   assert.equal(args[3], PROTECT_SCRIPT);
   assert.ok(!args.join(' ').includes('sk-secret'));
   assert.deepEqual(JSON.parse(stdin).map((b) => Buffer.from(b, 'base64').toString('utf8')), ['sk-secret-1', 'sk-secret-2']);
