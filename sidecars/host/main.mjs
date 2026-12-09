@@ -5,6 +5,8 @@ import { createSettingsStore } from '../../lib/settings.mjs';
 import { createRpc } from '../../lib/rpc.mjs';
 import { createHost } from '../../lib/cdp.mjs';
 import { buildSource } from '../../lib/bundle.mjs';
+import { createApprovalBroker } from '../../lib/approval.mjs';
+import { confirmNative } from '../../lib/confirm.mjs';
 
 const root = new URL('../../', import.meta.url);
 const paths = agyPaths();
@@ -13,13 +15,20 @@ const version = JSON.parse(fs.readFileSync(new URL('plugin.json', root), 'utf8')
 const rendererFile = fileURLToPath(new URL('dist/renderer.js', root));
 let rendererJs = null;
 
+// Approvals: in-app card in the hub page (isolated world, lib/cdp.mjs) first, native dialog as
+// fallback. `host` is assigned below; showInApp is only called later, from an RPC.
+const approval = createApprovalBroker({
+  showInApp: (request) => host.showInApp(request),
+  nativeConfirm: confirmNative,
+});
+
 const host = createHost({
   portFile: paths.devToolsPortFile,
   getSource: () => {
     rendererJs ??= fs.readFileSync(rendererFile, 'utf8');
     return buildSource({ version, settings: settings.get(), rendererJs });
   },
-  dispatch: createRpc({ settings, appData: paths.appData, dataDir: paths.dataDir, version }),
+  dispatch: createRpc({ settings, appData: paths.appData, dataDir: paths.dataDir, version, deps: { approval } }),
 });
 
 // Last-resort guard (I7): a failed launch or a stray rejection is logged, never fatal.
