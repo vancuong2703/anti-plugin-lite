@@ -49,8 +49,8 @@ test('host attaches in order and handles bindings', async () => {
   const cdp = fakeCdp();
   const host = mkHost(cdp, async (m) => { if (m === 'boom') throw new Error('bad'); return { m }; });
   host.start();
-  await until(() => cdp.sent.length >= 6);
-  assert.deepEqual(cdp.sent.map(s => s.method), ['Runtime.enable', 'Runtime.addBinding', 'Page.enable', 'Page.getFrameTree', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate']);
+  await until(() => cdp.sent.length >= 8);
+  assert.deepEqual(cdp.sent.map(s => s.method), ['Runtime.enable', 'Runtime.addBinding', 'Page.enable', 'Page.getFrameTree', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate', 'Runtime.addBinding', 'Page.createIsolatedWorld']);
   cdp.emit('Runtime.executionContextCreated', mainCtx(7));
   assert.deepEqual(cdp.sent[1].params, { name: '__agyLiteHost' });
   const call = async (payload) => {
@@ -75,7 +75,7 @@ test('host re-attaches after socket close', async () => {
   let connects = 0;
   const host = mkHost(cdp, async () => 1, { connect: async () => { connects++; return cdp; } });
   host.start();
-  await until(() => connects === 1 && cdp.sent.length >= 6);
+  await until(() => connects === 1 && cdp.sent.length >= 8);
   cdp.emit('close');
   await until(() => connects === 2);
   host.stop();
@@ -87,7 +87,7 @@ async function attached(extraHost = {}) {
   cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
   const host = mkHost(cdp, async (m) => ({ m }), extraHost);
   host.start();
-  await until(() => cdp.sent.length >= 6);
+  await until(() => cdp.sent.length >= 8);
   const call = async (contextId, id) => {
     const n = cdp.sent.length;
     cdp.emit('Runtime.bindingCalled', { name: '__agyLiteHost', payload: JSON.stringify({ id, method: 'x', params: {} }), executionContextId: contextId });
@@ -150,7 +150,7 @@ test('oversized or unserializable replies become errors (I6)', async () => {
   cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
   const host = mkHost(cdp, async (m) => (m === 'huge' ? 'x'.repeat(5 * 1024 * 1024) : 10n));
   host.start();
-  await until(() => cdp.sent.length >= 6);
+  await until(() => cdp.sent.length >= 8);
   cdp.emit('Runtime.executionContextCreated', mainCtx(7));
   const call = async (id, method) => {
     const n = cdp.sent.length;
