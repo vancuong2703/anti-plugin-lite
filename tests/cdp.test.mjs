@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readDevToolsPort, isHubTarget, isLoopbackWs, createHost } from '../lib/cdp.mjs';
+const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
 test('readDevToolsPort', () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cdp-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-cdp-'));
   const f = path.join(d, 'p');
   fs.writeFileSync(f, '59382\n/devtools/browser/x');
   assert.equal(readDevToolsPort(f), 59382);
@@ -36,7 +37,7 @@ function fakeCdp() {
 }
 const target = { id: 'T1', type: 'page', url: 'https://127.0.0.1:1/c/a', title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/page/T1' };
 const mkHost = (cdp, dispatch, extra = {}) => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-cdp-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-cdp-'));
   const portFile = path.join(d, 'p'); fs.writeFileSync(portFile, '1234\nx');
   return createHost({ portFile, getSource: () => 'SRC', dispatch, pollMs: 10, connect: async () => cdp, listTargets: async () => [target], ...extra });
 };

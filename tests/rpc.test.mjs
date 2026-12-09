@@ -6,9 +6,10 @@ import path from 'node:path';
 import { createRpc } from '../lib/rpc.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
+const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
 const mk = () => {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);
   return { settings, rpc: createRpc({ settings, appData: d, deps: { confirmNative: async () => false } }) };
 };
@@ -42,7 +43,7 @@ test('disabled gates everything but health/settings', async () => {
 const mkDeps = () => {
   const calls = [];
   const rec = (n, ret) => (...a) => { calls.push([n, ...a]); return ret; };
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-rpc-'));
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);
   const deps = {
     usageStats: rec('usage', Promise.resolve({ ok: 1 })),
