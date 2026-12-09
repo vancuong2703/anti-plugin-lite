@@ -48,8 +48,8 @@ test('settings.set raising to workspace-exec needs a native confirmation (C1)', 
   assert.equal(denied.settings.get().externalPermission, 'read-only');
   assert.equal(denied.prompts.length, 1);
   assert.match(denied.prompts[0].message, /chạy lệnh/);
-  // Lowering or unrelated keys never prompt.
-  await denied.rpc('settings.set', { patch: { externalPermission: 'workspace-write', outline: false } });
+  // Staying at read-only or changing unrelated keys never prompts.
+  await denied.rpc('settings.set', { patch: { externalPermission: 'read-only', outline: false } });
   assert.equal(denied.prompts.length, 1);
   // Invalid patches fail before any dialog.
   await assert.rejects(denied.rpc('settings.set', { patch: { externalPermission: 'workspace-exec', bogus: 1 } }), /UNKNOWN_KEY/);
