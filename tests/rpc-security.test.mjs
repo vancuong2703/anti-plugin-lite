@@ -32,6 +32,8 @@ function setup(t, { answer = true, workspace = null, knownWorkspaces = [], extra
     readWorkspace: (_a, id) => (id === 'conv1' && workspace ? workspace : null),
     listWorkspaces: () => knownWorkspaces,
     pathGuard: createPathGuard({ dataDir: path.join(dir, 'data') }),
+    // These tests re-ask after a No; an advancing clock keeps the N2 cooldown/cap out of the way.
+    now: (() => { let c = Date.now(); return () => (c += 61_000); })(),
     ...extraDeps,
   };
   const rpc = createRpc({ settings, appData: dir, dataDir: path.join(dir, 'data'), deps });

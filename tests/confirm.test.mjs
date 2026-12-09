@@ -56,3 +56,61 @@ test('serializeConfirm refuses a second dialog while one is open', async () => {
   assert.equal(await serializeConfirm(async () => { throw new Error('x'); })({}), false);
   assert.equal(await serializeConfirm(async () => 'yes')({}), false, 'only strict true counts');
 });
+
+test('N2: after a No the same kind is refused for 60 s without a dialog; other kinds still ask', async () => {
+  let t = 1_000_000;
+  const now = () => t;
+  let answer = false;
+  let dialogs = 0;
+  const c = serializeConfirm(async () => { dialogs++; return answer; }, { now });
+  assert.equal(await c({ kind: 'permission' }), false);
+  assert.equal(dialogs, 1);
+  answer = true;
+  assert.equal(await c({ kind: 'permission' }), false, 'cooldown: refused silently');
+  assert.equal(dialogs, 1);
+  assert.equal(await c({ kind: 'provider:https://x.example' }), true, 'another kind still asks');
+  assert.equal(dialogs, 2);
+  t += 59_000;
+  assert.equal(await c({ kind: 'permission' }), false);
+  assert.equal(dialogs, 2);
+  t += 2_000;
+  assert.equal(await c({ kind: 'permission' }), true);
+  assert.equal(dialogs, 3);
+  // Errors and timeouts (false) start a cooldown too.
+  const e = serializeConfirm(async () => { dialogs++; throw new Error('x'); }, { now });
+  assert.equal(await e({ kind: 'path' }), false);
+  const n = dialogs;
+  assert.equal(await e({ kind: 'path' }), false);
+  assert.equal(dialogs, n);
+});
+
+test('N2: at most 5 dialogs in any rolling 10 minutes, across kinds', async () => {
+  let t = 5_000_000;
+  let dialogs = 0;
+  const c = serializeConfirm(async () => { dialogs++; return true; }, { now: () => t });
+  for (let i = 0; i < 5; i++) { assert.equal(await c({ kind: `k${i}` }), true); t += 60_000; }
+  assert.equal(await c({ kind: 'k9' }), false);
+  assert.equal(dialogs, 5);
+  t += 301_000; // the first dialog is now just over 10 minutes old
+  assert.equal(await c({ kind: 'k9' }), true);
+  assert.equal(dialogs, 6);
+  assert.equal(await c({ kind: 'k10' }), false);
+});
+
+test('N2: the RPC layer passes a kind per category and honours the cooldown', async (t) => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { createRpc } = await import('../lib/rpc.mjs');
+  const { createSettingsStore } = await import('../lib/settings.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-n2-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const kinds = [];
+  const rpc = createRpc({
+    settings: createSettingsStore(dir), appData: dir, dataDir: path.join(dir, 'data'),
+    deps: { confirmNative: async (o) => { kinds.push(o.kind); return false; }, now: () => 1 },
+  });
+  await assert.rejects(rpc('settings.set', { patch: { externalPermission: 'workspace-write' } }), /CONFIRM_DENIED/);
+  await assert.rejects(rpc('settings.set', { patch: { externalPermission: 'workspace-exec' } }), /CONFIRM_DENIED/);
+  assert.deepEqual(kinds, ['permission'], 'second raise refused without a dialog');
+});
