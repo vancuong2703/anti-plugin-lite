@@ -141,3 +141,29 @@ test('N-m9: device names and trailing dots/spaces are refused in tool paths', as
     assert.ok(resolveInsideCwd(ws, ok), ok);
   }
 });
+
+test('N-m3: parallel runs cannot slip past the busy check or the running cap', async (t) => {
+  const { createExternalRunner } = await import('../lib/external-runner.mjs');
+  const dataDir = tmp(t, 'agy-r1-data-');
+  const providersStore = createAiProvidersStore(dataDir, { crypto: null });
+  const { provider } = await providersStore.upsert({ name: 'L', protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', models: ['m'] });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let gated = false;
+  const chatFn = async () => { if (gated) await gate; return { text: 'ok', toolCalls: [], usage: {} }; };
+  const runner = createExternalRunner({
+    dataDir, providersStore, chatFn, saveDebounceMs: 10,
+    settingsStore: { get: () => ({ externalDefaultModel: `${provider.id}::m` }) },
+  });
+  const first = await runner.runSession({ prompt: 'a', mode: 'chat' });
+  gated = true;
+  const same = await Promise.all([1, 2, 3].map(() => runner.runSession({ sessionId: first.sessionId, prompt: 'b', mode: 'chat', waitMs: 0 })));
+  assert.equal(same.filter((r) => r.ok).length, 1);
+  assert.equal(same.filter((r) => r.code === 'session-busy').length, 2);
+  const fresh = await Promise.all([1, 2, 3, 4, 5].map((i) => runner.runSession({ prompt: `n${i}`, mode: 'chat', waitMs: 0 })));
+  assert.equal(fresh.filter((r) => r.ok).length, 3, '4 running at most (1 already running)');
+  assert.ok(fresh.filter((r) => !r.ok).every((r) => r.code === 'too-many-running'));
+  release();
+  await runner.runSession({ sessionId: first.sessionId, waitOnly: true, waitMs: 5000 });
+  await runner.flush();
+});
