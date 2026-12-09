@@ -87,20 +87,43 @@ const paths = {
 };
 
 for (const [name, mk] of Object.entries(paths)) {
-  test(`anti-spam (${name}): one prompt at a time; a concurrent request is refused`, async () => {
+  test(`anti-spam (${name}): one prompt at a time; up to 3 more wait in FIFO order, beyond that deny`, async () => {
+    const releases = [];
+    const order = [];
+    const count = { n: 0 };
+    const b = createApprovalBroker(mk((r) => { order.push(r.kind); return new Promise((res) => { releases.push(res); }); }, count));
+    const tick = () => new Promise((r) => setTimeout(r, 5));
+    const first = b.request(req({ kind: 'a' }));
+    await tick();
+    const queued = [b.request(req({ kind: 'b' })), b.request(req({ kind: 'c' })), b.request(req({ kind: 'd' }))];
+    assert.equal(await b.request(req({ kind: 'e' })), 'deny', 'fourth waiting request is refused');
+    assert.equal(count.n, 1, 'still only one prompt on screen');
+    releases[0]('once');
+    assert.equal(await first, 'once');
+    await tick();
+    assert.equal(count.n, 2);
+    releases[1]('deny');
+    assert.equal(await queued[0], 'deny');
+    await tick();
+    releases[2]('once');
+    assert.equal(await queued[1], 'once');
+    await tick();
+    releases[3]('once');
+    assert.equal(await queued[2], 'once');
+    assert.deepEqual(order, ['a', 'b', 'c', 'd'], 'FIFO');
+  });
+
+  test(`anti-spam (${name}): a queued request re-checks the cooldown when its turn comes`, async () => {
     let release;
     const count = { n: 0 };
-    const b = createApprovalBroker(mk(() => new Promise((r) => { release = r; }), count));
-    const first = b.request(req({ kind: 'a' }));
+    const b = createApprovalBroker(mk(() => new Promise((res) => { release = res; }), count));
+    const first = b.request(req({ kind: 'permission' }));
     await new Promise((r) => setTimeout(r, 5));
-    assert.equal(await b.request(req({ kind: 'b' })), 'deny');
+    const second = b.request(req({ kind: 'permission' }));
+    release('deny');
+    assert.equal(await first, 'deny');
+    assert.equal(await second, 'deny', 'refused by the cooldown the first answer started');
     assert.equal(count.n, 1);
-    release('once');
-    assert.equal(await first, 'once');
-    // Busy refusals do not start a cooldown.
-    const count2 = { n: 0 };
-    const c = createApprovalBroker(mk(() => 'once', count2));
-    assert.equal(await c.request(req({ kind: 'b' })), 'once');
   });
 
   test(`anti-spam (${name}): after a deny the same kind is refused for 60 s; other kinds still ask`, async () => {
@@ -154,4 +177,41 @@ test('anti-spam: the NO_INAPP probe and its native fallback count as a single pr
   assert.equal(natives, 5);
   assert.equal(await b.request(req({ kind: 'n9' })), 'deny');
   assert.equal(natives, 5);
+});
+
+test('cooldown applies only to permission, provider:*, path and cwd', async () => {
+  let t = 1_000;
+  let n = 0;
+  const b = createApprovalBroker({ showInApp: async () => { n++; return 'deny'; }, now: () => t });
+  for (const kind of ['permission', 'provider:https://x.example', 'path', 'cwd']) {
+    assert.equal(await b.request(req({ kind })), 'deny');
+    assert.equal(await b.request(req({ kind })), 'deny');
+  }
+  assert.equal(n, 4, 'second request of each cooled-down kind never prompted');
+  t += 3_600_000;
+  const c = createApprovalBroker({ showInApp: async () => { n++; return 'deny'; }, now: () => t });
+  n = 0;
+  assert.equal(await c.request(req({ kind: 'other' })), 'deny');
+  assert.equal(await c.request(req({ kind: 'other' })), 'deny');
+  assert.equal(n, 2, 'other kinds have no cooldown');
+});
+
+test('action:* kinds skip the cooldown and the 5-per-10-min cap, with their own cap of 30', async () => {
+  let t = 0;
+  let n = 0;
+  let answer = 'deny';
+  const b = createApprovalBroker({ showInApp: async () => { n++; return answer; }, now: () => t });
+  const kind = 'action:C:\ws:exec';
+  assert.equal(await b.request(req({ kind })), 'deny');
+  answer = 'once';
+  assert.equal(await b.request(req({ kind })), 'once', 'no cooldown after a deny');
+  for (let i = 2; i < 30; i++) assert.equal(await b.request(req({ kind: i % 2 ? kind : 'action:C:\ws:write' })), 'once');
+  assert.equal(n, 30);
+  assert.equal(await b.request(req({ kind })), 'deny', 'own cap of 30 per 10 minutes');
+  assert.equal(n, 30);
+  // The general cap is untouched by action prompts.
+  for (let i = 0; i < 5; i++) assert.equal(await b.request(req({ kind: `k${i}` })), 'once');
+  assert.equal(await b.request(req({ kind: 'k9' })), 'deny');
+  t += 600_001;
+  assert.equal(await b.request(req({ kind })), 'once', 'window rolls over');
 });
