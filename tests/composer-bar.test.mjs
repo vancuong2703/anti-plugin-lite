@@ -266,6 +266,7 @@ test('custom quotaPollSeconds and interactive quota popover open, refresh, close
   parent.append(trigger);
   body.append(parent);
   const docListeners = new Map();
+  const dispatched = [];
   const doc = {
     head, documentElement: head, body,
     createElement: fakeNode, createElementNS: (_, t) => fakeNode(t), createTextNode: (t) => ({ nodeType: 3, t }),
@@ -273,6 +274,7 @@ test('custom quotaPollSeconds and interactive quota popover open, refresh, close
     querySelector: () => trigger,
     addEventListener: (t, f) => docListeners.set(t, f),
     removeEventListener: (t, f) => { if (docListeners.get(t) === f) docListeners.delete(t); },
+    dispatchEvent: (ev) => { dispatched.push(ev); },
   };
   const saved = globalThis.document;
   const savedGcs = globalThis.getComputedStyle;
@@ -310,17 +312,39 @@ test('custom quotaPollSeconds and interactive quota popover open, refresh, close
     assert.match(txt, /Claude and GPT models/);
     assert.match(txt, /89%/);
     assert.match(txt, /68%/);
+    assert.match(txt, /Đang dùng/);
     assert.match(txt, /Tự động cập nhật mỗi 60 giây|Tự động cập nhật mỗi 1 phút/);
 
     // click refresh inside popover
     const findAll = (n, out = []) => { for (const c of n.children ?? []) { if (c.nodeType === 1) { out.push(c); findAll(c, out); } } return out; };
-    const refreshBtn = findAll(pop()).find((n) => 'data-agy-lite-quota-refresh' in n.attrs);
+    const allPopNodes = findAll(pop());
+    const quotaRows = allPopNodes.filter((n) => 'data-agy-lite-quota-row' in n.attrs);
+    assert.ok(quotaRows.length >= 2);
+    const popRings = allPopNodes.filter((n) => n.tag === 'svg' && n.attrs.class === 'agy-lite-ring');
+    assert.equal(popRings.length, quotaRows.length);
+    for (const svg of popRings) {
+      assert.equal(svg.attrs.viewBox, '0 0 32 32');
+      assert.equal(svg.attrs['shape-rendering'], 'geometricPrecision');
+    }
+    assert.equal(allPopNodes.some((n) => /\bbg-muted\b/.test(n.className || '')), false);
+
+    const refreshBtn = allPopNodes.find((n) => 'data-agy-lite-quota-refresh' in n.attrs);
     refreshBtn.listeners.click[0]({});
     await new Promise((r) => setImmediate(r));
     assert.equal(calls.length, 3);
     assert.deepEqual(calls[2], { forceRefresh: true });
 
-    // Escape closes
+    // Accounts footer row closes popover and opens accounts panel
+    const accountsBtn = findAll(pop()).find((n) => 'data-agy-lite-quota-accounts' in n.attrs);
+    assert.ok(accountsBtn);
+    accountsBtn.listeners.click[0]({});
+    assert.equal(pop(), undefined);
+    assert.equal(dispatched.at(-1)?.type, 'agy-lite:open-panel');
+    assert.equal(dispatched.at(-1)?.detail?.page, 'accounts');
+
+    // re-open, then Escape closes
+    docListeners.get('click')({ target: q5h.children[1] });
+    assert.ok(pop());
     docListeners.get('keydown')({ key: 'Escape' });
     assert.equal(pop(), undefined);
     // re-open and close on outside click

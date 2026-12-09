@@ -589,6 +589,9 @@ test('accounts page displays active account, signed-out recovering/ready account
   const env = setup();
   let cur = { enabled: true, language: 'vi', vietnamese: true, accountHistory: true };
   let removed = false;
+  let globalResets = [];
+  const resetCalls = [];
+  const undoCalls = [];
   const reset4d = new Date(Date.now() + 4 * 86400_000).toISOString();
   const rpc = {
     call: async (method, params) => {
@@ -610,7 +613,8 @@ test('accounts page displays active account, signed-out recovering/ready account
               { name: 'Claude and GPT models', buckets: [{ window: '5h', lastPercent: 100, projectedPercent: 100, resetAtIso: null }, { window: 'weekly', lastPercent: 100, projectedPercent: 100, resetAtIso: null }] },
             ],
           },
-          readyCount: removed ? 0 : 1,
+          globalResets,
+          readyCount: removed ? 0 : (globalResets.length ? 2 : 1),
           history: removed ? [] : [
             {
               email: 'ready@gmail.com',
@@ -618,19 +622,33 @@ test('accounts page displays active account, signed-out recovering/ready account
               status: 'signed_out',
               recoveryState: 'ready',
               isReady: true,
-              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 50, projectedPercent: 100, recovered: true }] }],
+              recoveredByReset: globalResets.length > 0,
+              globalResetSource: globalResets[0]?.source ?? null,
+              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 50, projectedPercent: 100, recovered: true, recoveredByReset: globalResets.length > 0, globalResetAt: globalResets[0]?.at ?? null }] }],
             },
             {
               email: 'wait@gmail.com',
               planName: 'Free',
               status: 'signed_out',
-              recoveryState: 'recovering',
-              isReady: false,
-              fullReadyAtIso: reset4d,
-              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 40, projectedPercent: 40, recovered: false, resetAtIso: reset4d }] }],
+              recoveryState: globalResets.length ? 'ready' : 'recovering',
+              isReady: globalResets.length > 0,
+              recoveredByReset: globalResets.length > 0,
+              globalResetSource: globalResets[0]?.source ?? null,
+              fullReadyAtIso: globalResets.length ? null : reset4d,
+              groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', lastPercent: 40, projectedPercent: globalResets.length ? 100 : 40, recovered: globalResets.length > 0, recoveredByReset: globalResets.length > 0, resetAtIso: reset4d }] }],
             },
           ],
         };
+      }
+      if (method === 'accounts.resetQuota') {
+        resetCalls.push(params);
+        globalResets = [{ id: 'rst1', groupKey: params.groupKey, groupName: 'Gemini', scope: params.scope, at: Date.now(), source: 'manual' }];
+        return { ok: true };
+      }
+      if (method === 'accounts.undoReset') {
+        undoCalls.push(params);
+        globalResets = globalResets.filter((r) => r.id !== params.id);
+        return { ok: true, removed: true };
       }
       if (method === 'accounts.remove') { removed = true; return { ok: true, removed: true }; }
       return { ok: true };
@@ -664,6 +682,19 @@ test('accounts page displays active account, signed-out recovering/ready account
     assert.equal(find(panel, '[data-agy-lite-account-row="wait@gmail.com"]').attrs['data-agy-lite-account-status'], 'recovering');
     assert.match(panel.textContent, /Ready/);
     assert.match(panel.textContent, /Recovering/);
+
+    // Trigger manual Gemini global reset -> shows reset row + updates wait@gmail.com to ready, then Undo restores it
+    find(panel, '[data-agy-lite-accounts-reset="gemini"]').click();
+    await tick(); await tick();
+    assert.deepEqual(resetCalls, [{ groupKey: 'gemini', scope: 'all' }]);
+    assert.ok(find(panel, '[data-agy-lite-global-reset-row="rst1"]'));
+    assert.equal(find(panel, '[data-agy-lite-account-row="wait@gmail.com"]').attrs['data-agy-lite-account-status'], 'ready');
+    assert.match(panel.textContent, /manual global reset/);
+    find(panel, '[data-agy-lite-accounts-undo-reset="rst1"]').click();
+    await tick(); await tick();
+    assert.deepEqual(undoCalls, [{ id: 'rst1' }]);
+    assert.equal(find(panel, '[data-agy-lite-global-reset-row="rst1"]'), null);
+    assert.equal(find(panel, '[data-agy-lite-account-row="wait@gmail.com"]').attrs['data-agy-lite-account-status'], 'recovering');
 
     // Remove account
     find(panel, '[data-agy-lite-account-del="ready@gmail.com"]').click();

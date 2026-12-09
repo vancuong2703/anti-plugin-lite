@@ -182,7 +182,48 @@ test('accounts.* RPCs sync, list, and remove accounts', async () => {
   assert.equal(s2.active, null);
   assert.equal(s2.history[0].email, 'user@gmail.com');
   assert.equal(s2.history[0].recoveryState, 'recovering');
+
+  // Manual global reset & undo RPCs + param validation
+  await assert.rejects(rpc('accounts.resetQuota', { groupKey: '' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('accounts.resetQuota', { groupKey: 'gemini', scope: 'invalid' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('accounts.undoReset', { id: '' }), /^Error: INVALID_PARAMS$/);
+  const rst = await rpc('accounts.resetQuota', { groupKey: 'gemini', scope: 'all' });
+  assert.equal(rst.ok, true);
+  assert.equal(rst.history[0].recoveryState, 'ready');
+  assert.equal(rst.history[0].recoveredByReset, true);
+  assert.equal(rst.globalResets.length, 1);
+  const undone = await rpc('accounts.undoReset', { id: rst.reset.id });
+  assert.equal(undone.removed, true);
+  assert.equal(undone.history[0].recoveryState, 'recovering');
+  assert.equal(undone.globalResets.length, 0);
+
   const rem = await rpc('accounts.remove', { email: 'user@gmail.com' });
   assert.equal(rem.removed, true);
   assert.equal(rem.history.length, 0);
+});
+
+test('conversations.move validates params and delegates to moveLocalConversation', async () => {
+  const calls = [];
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-move-'));
+  const settings = createSettingsStore(d);
+  const rpc = createRpc({
+    settings,
+    appData: d,
+    deps: {
+      confirmNative: async () => false,
+      moveLocalConversation: (args) => { calls.push(args); return { ok: true, cascadeId: args.cascadeId, targetProjectId: args.targetProjectId }; },
+    },
+  });
+  await assert.rejects(rpc('conversations.move', { cascadeId: '../bad', targetProjectId: 'proj-1' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('conversations.move', { cascadeId: 'cid-1', targetProjectId: '../bad' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('conversations.move', { cascadeId: 'cid-1', targetProjectId: 'proj-lsd', dryRun: 'yes' }), /^Error: INVALID_PARAMS$/);
+  const dry = await rpc('conversations.move', { cascadeId: 'cid-1', targetProjectId: 'proj-lsd', dryRun: true });
+  assert.equal(dry.ok, true);
+  const res = await rpc('conversations.move', { cascadeId: 'cid-1', targetProjectId: 'proj-lsd' });
+  assert.equal(res.ok, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].dryRun, true);
+  assert.equal(calls[1].cascadeId, 'cid-1');
+  assert.equal(calls[1].targetProjectId, 'proj-lsd');
+  assert.equal(calls[1].dryRun, false);
 });

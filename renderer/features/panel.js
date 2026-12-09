@@ -180,7 +180,7 @@ export function createPanelFeature() {
       let provState = { status: 'idle', providers: [], presets: [], err: '', notice: '' };
       let provSeq = 0;
       let provForm = null; // { id, name, protocol, baseUrl, apiKey, showKey, modelsText, fetchedModels, busy, msg, msgTone }
-      let accState = { status: 'idle', active: null, history: [], readyCount: 0, err: '' };
+      let accState = { status: 'idle', active: null, history: [], readyCount: 0, globalResets: [], err: '' };
       let accSeq = 0;
       let accTimer = null;
       let approvalsState = { status: 'idle', grants: [], err: '' };
@@ -761,6 +761,7 @@ export function createPanelFeature() {
             active: data?.active ?? null,
             history: Array.isArray(data?.history) ? data.history : [],
             readyCount: Number(data?.readyCount) || 0,
+            globalResets: Array.isArray(data?.globalResets) ? data.globalResets : [],
             err: '',
           };
           render();
@@ -805,7 +806,13 @@ export function createPanelFeature() {
             let sub = winShort;
             let tip = `${g.name} · ${winFull}: ${pct}%`;
             if (signedOut) {
-              if (b.recovered && (b.lastPercent ?? 100) < 100) {
+              if (b.recoveredByReset) {
+                sub = `${winShort} · ${tr(lang, 'Reset', 'Reset')}`;
+                const atTxt = b.globalResetAt ? fmtDateTime(b.globalResetAt) : '';
+                tip += ` · ${tr(lang,
+                  `Đã hồi 100% nhờ reset chung${atTxt ? ` lúc ${atTxt}` : ''} (trước đó ${b.lastPercent}%)`,
+                  `Recovered 100% via global reset${atTxt ? ` at ${atTxt}` : ''} (was ${b.lastPercent}%)`)}`;
+              } else if (b.recovered && (b.lastPercent ?? 100) < 100) {
                 sub = `${winShort} · ${tr(lang, 'Đầy', 'Full')}`;
                 tip += ` · ${tr(lang, `Đã hồi đầy (từ ${b.lastPercent}%)`, `Recovered (from ${b.lastPercent}%)`)}`;
               } else if (b.recovered) {
@@ -845,8 +852,8 @@ export function createPanelFeature() {
           el('div', { class: 'flex items-center justify-between gap-3' },
             el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(
               lang,
-              'Tự động lưu tài khoản đang dùng và dự đoán thời gian hồi 100% quota khi đã đăng xuất.',
-              'Automatically tracks signed-in accounts and predicts 100% quota recovery while signed out.',
+              'Tự động lưu tài khoản đang dùng, dự đoán hồi 100% quota khi đăng xuất và tự đồng bộ khi phát hiện reset sớm.',
+              'Automatically tracks signed-in accounts, predicts 100% recovery while signed out, and propagates early quota resets.',
             )),
             el('button', {
               type: 'button',
@@ -890,6 +897,65 @@ export function createPanelFeature() {
           : [textRow(tr(lang, 'Chưa đăng nhập tài khoản nào.', 'No account currently signed in.'), 0)];
         out.push(section(tr(lang, 'Tài khoản hiện tại', 'Current account'), activeCard));
 
+        // Global quota reset sync (auto-detected early resets + manual trigger + undo)
+        const resetGroupLabel = (r) => {
+          if (r.groupKey === '*') return tr(lang, 'Tất cả nhóm', 'All groups');
+          if (r.groupKey === 'gemini') return 'Gemini';
+          if (r.groupKey === 'claude') return 'Claude / GPT';
+          return r.groupName || r.groupKey;
+        };
+        const resetRows = [
+          el('div', { class: 'py-2 px-3 flex flex-wrap items-center justify-between gap-2' },
+            el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(
+              lang,
+              'Nếu tài khoản hiện tại hồi quota sớm hơn dự kiến (≥ 15 phút), các tài khoản đã đăng xuất cùng nhóm sẽ tự động hồi 100%.',
+              'When the active account recovers ≥ 15 min earlier than expected, signed-out accounts in the same group automatically recover to 100%.',
+            )),
+            el('div', { class: 'flex items-center gap-1.5 shrink-0' },
+              el('button', {
+                type: 'button',
+                class: C.btn,
+                'data-agy-lite-accounts-reset': 'gemini',
+                onclick: async () => {
+                  await rpc.call('accounts.resetQuota', { groupKey: 'gemini', scope: 'all' });
+                  loadAccounts();
+                },
+              }, tr(lang, 'Reset Gemini 100%', 'Reset Gemini 100%')),
+              el('button', {
+                type: 'button',
+                class: C.btn,
+                'data-agy-lite-accounts-reset': '*',
+                onclick: async () => {
+                  await rpc.call('accounts.resetQuota', { groupKey: '*', scope: 'all' });
+                  loadAccounts();
+                },
+              }, tr(lang, 'Reset tất cả 100%', 'Reset all 100%')))),
+        ];
+        for (const r of (accState.globalResets || []).slice(0, 3)) {
+          const srcLabel = r.source === 'manual'
+            ? tr(lang, 'Thủ công', 'Manual')
+            : tr(lang, 'Tự động phát hiện', 'Auto-detected');
+          const scopeTag = r.scope === '5h' ? ' (5h)' : '';
+          resetRows.push(el('div', {
+            class: 'py-2 px-3 flex items-center justify-between gap-2 text-sm',
+            'data-agy-lite-global-reset-row': r.id,
+          },
+          el('div', { class: 'flex items-center flex-wrap gap-1.5 min-w-0' },
+            el('span', { class: C.badge }, srcLabel),
+            el('span', { class: 'font-medium text-foreground' }, `${resetGroupLabel(r)}${scopeTag}`),
+            el('span', { class: 'text-muted-foreground' }, fmtDateTime(r.at))),
+          el('button', {
+            type: 'button',
+            class: C.btn,
+            'data-agy-lite-accounts-undo-reset': r.id,
+            onclick: async () => {
+              await rpc.call('accounts.undoReset', { id: r.id });
+              loadAccounts();
+            },
+          }, tr(lang, 'Hoàn tác', 'Undo'))));
+        }
+        out.push(section(tr(lang, 'Đồng bộ reset quota chung', 'Global quota reset'), resetRows));
+
         // Signed-out account history with recovery prediction
         const histTitle = accState.readyCount > 0
           ? tr(lang, `Lịch sử đã đăng xuất (${accState.readyCount} sẵn sàng)`, `Signed-out history (${accState.readyCount} ready)`)
@@ -902,7 +968,11 @@ export function createPanelFeature() {
               const fullCd = a.fullReadyAtIso ? fmtCountdown(a.fullReadyAtIso, now, lang) : '';
               const fullClk = a.fullReadyAtIso ? fmtReset(a.fullReadyAtIso) : '';
               const summaryLine = isReady
-                ? tr(lang, 'Đã hồi 100% quota — sẵn sàng sử dụng lại.', '100% quota recovered — ready to use.')
+                ? (a.recoveredByReset
+                  ? (a.globalResetSource === 'manual'
+                    ? tr(lang, 'Đã hồi 100% quota (đánh dấu reset chung) — sẵn sàng sử dụng lại.', '100% quota recovered (manual global reset) — ready to use.')
+                    : tr(lang, 'Đã hồi 100% quota (phát hiện reset sớm) — sẵn sàng sử dụng lại.', '100% quota recovered (early global reset) — ready to use.'))
+                  : tr(lang, 'Đã hồi 100% quota — sẵn sàng sử dụng lại.', '100% quota recovered — ready to use.'))
                 : isRecovering
                   ? tr(lang, `Dự đoán hồi 100% sau ${fullCd} (lúc ${fullClk}) nếu không dùng.`, `Estimated 100% recovery in ${fullCd} (at ${fullClk}) while unused.`)
                   : tr(lang, 'Chưa có mốc reset quota.', 'No quota reset timestamp recorded.');

@@ -28,7 +28,7 @@ const host = createHost({
     rendererJs ??= fs.readFileSync(rendererFile, 'utf8');
     return buildSource({ version, settings: settings.get(), rendererJs });
   },
-  dispatch: createRpc({ settings, appData: paths.appData, dataDir: paths.dataDir, version, deps: { approval } }),
+  dispatch: createRpc({ settings, appData: paths.appData, dataDir: paths.dataDir, projectsDir: paths.projectsDir, version, deps: { approval } }),
 });
 
 // Last-resort guard (I7): a failed launch or a stray rejection is logged, never fatal.

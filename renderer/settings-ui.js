@@ -250,6 +250,12 @@ export const SETTINGS_UI = [
     kind: T,
   },
   {
+    group: 'Hội thoại', key: 'moveConversation', label: 'Chuyển dự án cho hội thoại local', labelEn: 'Move local conversations',
+    description: 'Thêm mục Chuyển sang dự án… vào menu hội thoại local để chuyển nguyên trạng lịch sử và thư mục làm việc sang dự án khác (không gửi prompt mới).',
+    descriptionEn: 'Add Move to project… to local conversation menus to move the original thread and workspace intact without sending a new prompt.',
+    kind: T,
+  },
+  {
     group: 'Hội thoại', key: 'importer', label: 'Nhập hội thoại', labelEn: 'Import conversations',
     description: '',
     descriptionEn: '',
