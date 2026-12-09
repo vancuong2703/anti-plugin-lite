@@ -114,6 +114,11 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     await tick();
     assert.deepEqual(calls[0], { forceRefresh: false });
     assert.equal(root.children.length, 2); // quota5h + quotaWeek
+    const ringSvg = root.children[0].children[0];
+    assert.equal(ringSvg.attrs.viewBox, '0 0 32 32');
+    assert.equal(ringSvg.attrs['shape-rendering'], 'geometricPrecision');
+    assert.equal(ringSvg.children[0].attrs['stroke-width'], '3');
+    assert.equal(ringSvg.children[1].attrs['stroke-width'], '4');
     sessionFn({ context: { usedPercent: 50 }, latestTps: 10, totals: {} });
     assert.equal(root.children.length, 4);
     // React re-rendered the composer: a new parent, root detached.
@@ -237,6 +242,12 @@ test('fmtCountdown, fmtPollInterval, quotaGroupsModel, and buildCss colors', () 
   assert.equal(groups[1].active, false);
 
   const defCss = buildCss();
+  assert.match(defCss, /font-family:var\(--font-sans,/);
+  assert.match(defCss, /font-size:var\(--text-sm,12px\)/);
+  assert.match(defCss, /font-weight:var\(--font-weight-medium,500\)/);
+  assert.match(defCss, /font-variant-numeric:tabular-nums/);
+  assert.match(defCss, /color:var\(--secondary-foreground,/);
+  assert.match(defCss, /\.agy-lite-track\{stroke:var\(--muted-foreground,currentColor\);opacity:\.4\}/);
   assert.match(defCss, /quota5h.*#22c55e/);
   assert.match(defCss, /quotaWeek.*#22c55e/);
   assert.match(defCss, /context.*#22c55e/);

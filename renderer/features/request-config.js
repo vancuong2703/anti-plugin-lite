@@ -9,7 +9,7 @@ export const EFFICIENT_IO_RULE = 'Reduce unnecessary model round trips while res
 const VALID_LIMITS = new Set([256000, 500000, 1000000]);
 const SECTION_NAMES = ['agy_lite_stage_updates', 'agy_lite_efficient_io', 'agy_lite_external_orchestrator'];
 
-export function buildExternalOrchestratorRule(target, permission = 'workspace-write') {
+export function buildExternalOrchestratorRule(target, permission = 'ask') {
   return `External Orchestrator Mode is active (target="${target}", permission="${permission}"). Act as the orchestrator: plan briefly, delegate local codebase exploration, editing, debugging, and reviews to the external API model via MCP tools external_worker_run (pass cwd and target="${target}") or external_ask (target="${target}"), then verify and summarize results concisely in the user's language.`;
 }
 
@@ -39,7 +39,7 @@ export function configureRequest(base, opts, schema) {
       efficientIO = false,
       contextLimit = 0,
       externalOrchestratorTarget = '',
-      externalPermission = 'workspace-write',
+      externalPermission = 'ask',
     } = opts ?? {};
     const limit = VALID_LIMITS.has(contextLimit) ? contextLimit : 0;
     const orchTarget = typeof externalOrchestratorTarget === 'string' ? externalOrchestratorTarget.trim() : '';
@@ -136,7 +136,7 @@ export const requestConfigFeature = {
       efficientIO: Boolean(settings.efficientIO),
       contextLimit: VALID_LIMITS.has(settings.contextLimit) ? settings.contextLimit : 0,
       externalOrchestratorTarget,
-      externalPermission: settings.externalPermission || 'workspace-write',
+      externalPermission: settings.externalPermission || 'ask',
     };
     const active = opts.stageUpdates || opts.efficientIO || opts.contextLimit > 0 || Boolean(opts.externalOrchestratorTarget);
     if (!active) return () => {};
@@ -148,7 +148,8 @@ export const requestConfigFeature = {
     // but become pass-through.
     let live = true;
 
-    // 1. Wrap CascadeConfig resolver on globalThis
+    // 1. Wrap CascadeConfig resolver on globalThis. Resolver/segment wraps only apply when those are
+    // writable globals (<= 2.38); on 2.39 they are closure-bound (names null) and only the service patch (2) applies.
     const { resolveName, segmentName, I, Wb } = schema;
     if (resolveName && typeof scope[resolveName] === 'function' && isWritable(scope, resolveName)) {
       const origResolve = scope[resolveName];

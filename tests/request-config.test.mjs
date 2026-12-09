@@ -216,3 +216,19 @@ test('requestConfigFeature does not attach cascadeConfig when configureRequest f
   const out = service.sendUserCascadeMessage({ cascadeId: 'c' });
   assert.equal('cascadeConfig' in out, false);
 });
+
+test('requestConfigFeature on 2.39 (null resolver names) patches only the service and leaves scope untouched', () => {
+  const scope = {};
+  const sent = [];
+  const service = { sendUserCascadeMessage: (p) => { sent.push(p); } };
+  const un = requestConfigFeature.mount({
+    scope,
+    settings: { stageUpdates: true, efficientIO: false, contextLimit: 0 },
+    caps: { service, store: null, cascadeSchema: { I, tc, Wb, resolveName: null, segmentName: null } },
+  });
+  service.sendUserCascadeMessage({ cascadeId: 'c1', cascadeConfig: {} });
+  const sections = sent[0].cascadeConfig.plannerConfig.promptSectionCustomizationConfig.appendPromptSections;
+  assert.ok(sections.some((x) => x.title === 'agy_lite_stage_updates'));
+  assert.deepEqual(Object.keys(scope), []);
+  un();
+});

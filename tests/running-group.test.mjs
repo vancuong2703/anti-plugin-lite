@@ -225,3 +225,66 @@ test('running-group: unchanged signature keeps row nodes; throttled to 250ms; st
     un();
   } finally { globalThis.document = prev; }
 });
+
+test('running-group syncs sidebar computed typography onto rootEl and localizes VI/EN labels', async () => {
+  const doc = new FakeNode('#doc');
+  doc.head = new FakeNode('head'); doc.body = new FakeNode('body'); doc.documentElement = doc.head;
+  const withStyle = (tag) => {
+    const n = new FakeNode(tag);
+    const props = new Map();
+    n.style = { setProperty: (k, v) => props.set(k, v), getPropertyValue: (k) => props.get(k) ?? '' };
+    return n;
+  };
+  doc.createElement = withStyle;
+  doc.createElementNS = (_ns, t) => withStyle(t);
+  doc.createTextNode = (t) => ({ nodeType: 3, textContent: String(t) });
+  doc.getElementById = () => null;
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  doc.querySelector = (s) => doc.body.querySelector(s);
+
+  const side = withStyle('div'); side.setAttribute('role', 'navigation'); side.setAttribute('aria-label', 'Sidebar');
+  const nav = withStyle('div'); nav.setAttribute('data-testid', 'sidebar-navigation-items');
+  const h2 = withStyle('h2'); h2.textContent = 'Dự án';
+  const convRow = withStyle('div'); convRow.setAttribute('data-testid', 'conversation-row-sidebar');
+  const titleSpan = withStyle('span'); titleSpan.textContent = 'Sample thread';
+  convRow.append(titleSpan);
+  side.append(nav, h2, convRow);
+  doc.body.append(side);
+
+  let pushSettings = null;
+  const store = {
+    getState: () => ({ trajectorySummaries: { summaries: { c1: { summary: 'Task 1', status: 'CASCADE_RUN_STATUS_WAITING_FOR_USER', updatedAt: 1 } } } }),
+    subscribe: () => () => {},
+  };
+  const prevDoc = globalThis.document;
+  const prevCS = globalThis.getComputedStyle;
+  globalThis.document = doc;
+  globalThis.getComputedStyle = (el) => {
+    if (el === h2) return { fontFamily: 'Inter, sans-serif', fontSize: '12px', fontWeight: '500', lineHeight: '16px', letterSpacing: '-0.18px', color: 'rgb(0, 0, 0)', opacity: '0.5' };
+    if (el === convRow) return { padding: '5px 8px 6px 10px', borderRadius: '8px', fontFamily: 'Inter, sans-serif', fontSize: '14px' };
+    if (el === titleSpan) return { fontFamily: 'Inter, sans-serif', fontSize: '14px', fontWeight: '400', lineHeight: '20px', letterSpacing: 'normal', color: 'rgb(39, 39, 42)' };
+    return { fontFamily: 'Inter, sans-serif', fontSize: '14px', lineHeight: '20px' };
+  };
+  try {
+    const un = runningGroupFeature.mount({
+      caps: { store, router: {} },
+      settings: { language: 'vi' },
+      onSettings: (fn) => { pushSettings = fn; },
+      ticker: { subscribe: () => () => {} },
+    });
+    const group = doc.querySelector('[data-agy-lite-running-group]');
+    assert.equal(group.style.getPropertyValue('--agy-lite-sb-row-font'), 'Inter, sans-serif');
+    assert.equal(group.style.getPropertyValue('--agy-lite-sb-row-size'), '14px');
+    assert.equal(group.style.getPropertyValue('--agy-lite-sb-hdr-size'), '12px');
+    assert.ok(group.textContent.includes('Đang chạy'));
+    assert.ok(group.textContent.includes('Chờ duyệt'));
+
+    pushSettings({ language: 'en' });
+    assert.ok(group.textContent.includes('Running'));
+    assert.ok(group.textContent.includes('Waiting'));
+    un();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.getComputedStyle = prevCS;
+  }
+});

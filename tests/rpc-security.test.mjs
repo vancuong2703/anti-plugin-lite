@@ -40,14 +40,14 @@ function setup(t, { answer = true, workspace = null, knownWorkspaces = [], extra
   return { rpc, settings, prompts, runs, providersStore, dir };
 }
 
-test('externalPermission defaults to read-only (C1)', () => {
-  assert.equal(DEFAULTS.externalPermission, 'read-only');
+test('externalPermission defaults to ask (T2)', () => {
+  assert.equal(DEFAULTS.externalPermission, 'ask');
 });
 
 test('settings.set raising to workspace-exec needs a native confirmation (C1)', async (t) => {
   const denied = setup(t, { answer: false });
   await assert.rejects(denied.rpc('settings.set', { patch: { externalPermission: 'workspace-exec' } }), /CONFIRM_DENIED/);
-  assert.equal(denied.settings.get().externalPermission, 'read-only');
+  assert.equal(denied.settings.get().externalPermission, 'ask');
   assert.equal(denied.prompts.length, 1);
   assert.match(denied.prompts[0].message, /chạy lệnh/);
   // Staying at read-only or changing unrelated keys never prompts.

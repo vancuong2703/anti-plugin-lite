@@ -6,6 +6,9 @@ import { agyPaths } from '../lib/paths.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
 import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
 import { createExternalRunner, EXTERNAL_PERMISSIONS } from '../lib/external-runner.mjs';
+import { createApprovalBroker } from '../lib/approval.mjs';
+import { confirmNative } from '../lib/confirm.mjs';
+import { createApprovalsStore } from '../lib/approvals-store.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -102,7 +105,7 @@ export function createMcpHandler({ runner, providersStore, settingsStore, versio
         enabled,
         mode: s.externalMode,
         defaultTarget: s.externalDefaultModel || '',
-        permissionCeiling: s.externalPermission || 'read-only',
+        permissionCeiling: s.externalPermission || 'ask',
         providers: providersStore.list(),
         activeWorkers: sessions.filter((w) => w.status === 'running'),
         recentWorkers: sessions.filter((w) => w.status !== 'running').slice(0, 10),
@@ -175,7 +178,11 @@ function startStdioServer() {
   const dataDir = (process.env.AGY_LITE_DATA_DIR || process.env.PLUGIN_DATA || '').trim() || agyPaths().dataDir;
   const settingsStore = createSettingsStore(dataDir);
   const providersStore = createAiProvidersStore(dataDir);
-  const runner = createExternalRunner({ dataDir, providersStore, settingsStore });
+  const approvalsStore = createApprovalsStore(dataDir);
+  // MCP runs in its own stdio process and cannot render the in-app card, so it uses the
+  // native Windows fallback via the shared anti-spam broker and reads shared approvals.json.
+  const approval = createApprovalBroker({ showInApp: null, nativeConfirm: confirmNative });
+  const runner = createExternalRunner({ dataDir, providersStore, settingsStore, approval, approvalsStore });
   const handle = createMcpHandler({ runner, providersStore, settingsStore });
 
   let useContentLength = false;

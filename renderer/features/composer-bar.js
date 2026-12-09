@@ -10,7 +10,7 @@ const DEFAULT_POLL_SECONDS = 30;
 const RETRY_TICKS = 5; // 10 s
 const DEFAULT_COLOR = '#22c55e';
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
-const R = 6;
+const R = 13;
 const C = 2 * Math.PI * R;
 
 const safeColor = (v) => (typeof v === 'string' && HEX_RE.test(v) ? v : DEFAULT_COLOR);
@@ -20,11 +20,12 @@ export function buildCss({ quota5hColor, quotaWeekColor, contextColor } = {}) {
   const cWk = safeColor(quotaWeekColor);
   const cCtx = safeColor(contextColor);
   return `
-[data-agy-lite-root="composer-bar"]{display:inline-flex;flex:none;align-items:center;gap:8px;margin-inline:8px;font-size:11px;line-height:1;color:var(--muted-foreground,#8a8a8a);white-space:nowrap}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:4px}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]{cursor:pointer}
-[data-agy-lite-root="composer-bar"] svg{width:16px;height:16px;transform:rotate(-90deg)}
-[data-agy-lite-root="composer-bar"] .agy-lite-track{stroke:currentColor;opacity:.25}
+[data-agy-lite-root="composer-bar"]{display:inline-flex;flex:none;align-items:center;gap:10px;margin-inline:8px;font-family:var(--font-sans,var(--agy-lite-font-family,inherit));font-size:var(--text-sm,12px);font-weight:var(--font-weight-medium,500);line-height:var(--text-sm--line-height,1.333);font-variant-numeric:tabular-nums;color:var(--secondary-foreground,var(--foreground,#27272a));white-space:nowrap}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:5px}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"],[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]{cursor:pointer;transition:color 120ms ease}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"]:hover,[data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"]:hover,[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]:hover{color:var(--foreground,inherit)}
+[data-agy-lite-root="composer-bar"] svg{width:16px;height:16px;flex-shrink:0;transform:rotate(-90deg)}
+[data-agy-lite-root="composer-bar"] .agy-lite-track{stroke:var(--muted-foreground,currentColor);opacity:.4}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item="quota5h"] .agy-lite-arc{stroke:${c5h}}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item="quotaWeek"] .agy-lite-arc{stroke:${cWk}}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"] .agy-lite-arc{stroke:${cCtx}}
@@ -35,15 +36,16 @@ export const CSS = buildCss();
 
 function makeRing() {
   const svg = document.createElementNS(SVGNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('viewBox', '0 0 32 32');
+  svg.setAttribute('shape-rendering', 'geometricPrecision');
   for (const cls of ['agy-lite-track', 'agy-lite-arc']) {
     const c = document.createElementNS(SVGNS, 'circle');
     c.setAttribute('class', cls);
-    c.setAttribute('cx', '8');
-    c.setAttribute('cy', '8');
+    c.setAttribute('cx', '16');
+    c.setAttribute('cy', '16');
     c.setAttribute('r', String(R));
     c.setAttribute('fill', 'none');
-    c.setAttribute('stroke-width', '2');
+    c.setAttribute('stroke-width', cls === 'agy-lite-arc' ? '4' : '3');
     if (cls === 'agy-lite-arc') {
       c.setAttribute('stroke-dasharray', String(C));
       c.setAttribute('stroke-dashoffset', String(C));

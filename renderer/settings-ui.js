@@ -208,13 +208,15 @@ export const SETTINGS_UI = [
     kind: 'select', dependsOn: 'externalModels',
     options: [
       ['read-only', 'Chỉ đọc', 'Chỉ cho phép đọc và tìm kiếm file trong workspace.'],
-      ['workspace-write', 'Đọc & sửa file', 'Cho phép đọc, tìm kiếm và chỉnh sửa file trong workspace.'],
-      ['workspace-exec', 'Đọc, sửa & chạy lệnh', 'Cho phép đọc, sửa file và chạy lệnh terminal trong workspace.'],
+      ['ask', 'Hỏi mỗi lần', 'Mặc định: hỏi xác nhận trước mỗi lần ghi/sửa file hoặc chạy lệnh (Một lần / Luôn cho workspace này / Từ chối).'],
+      ['workspace-write', 'Đọc & sửa file (tự cho phép)', 'Tự động cho phép đọc, tìm kiếm và chỉnh sửa file trong workspace không cần hỏi.'],
+      ['workspace-exec', 'Đọc, sửa & chạy lệnh (tự cho phép)', 'Tự động cho phép đọc, sửa file và chạy lệnh terminal trong workspace không cần hỏi.'],
     ],
     optionsEn: [
       ['read-only', 'Read only', 'Allow only reading and searching workspace files.'],
-      ['workspace-write', 'Read & edit files', 'Allow reading, searching, and editing workspace files.'],
-      ['workspace-exec', 'Read, edit & run commands', 'Allow reading, editing files, and running workspace commands.'],
+      ['ask', 'Ask every time', 'Default: ask before each file write/edit or command (Once / Always for this workspace / Deny).'],
+      ['workspace-write', 'Read & edit files (auto-allow)', 'Automatically allow reading, searching, and editing workspace files without prompting.'],
+      ['workspace-exec', 'Read, edit & run commands (auto-allow)', 'Automatically allow reading, editing files, and running workspace commands without prompting.'],
     ],
   },
   {

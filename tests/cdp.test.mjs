@@ -49,8 +49,8 @@ test('host attaches in order and handles bindings', async () => {
   const cdp = fakeCdp();
   const host = mkHost(cdp, async (m) => { if (m === 'boom') throw new Error('bad'); return { m }; });
   host.start();
-  await until(() => cdp.sent.length >= 6);
-  assert.deepEqual(cdp.sent.map(s => s.method), ['Runtime.enable', 'Runtime.addBinding', 'Page.enable', 'Page.getFrameTree', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate']);
+  await until(() => cdp.sent.length >= 8);
+  assert.deepEqual(cdp.sent.map(s => s.method), ['Runtime.enable', 'Runtime.addBinding', 'Page.enable', 'Page.getFrameTree', 'Page.addScriptToEvaluateOnNewDocument', 'Runtime.evaluate', 'Runtime.addBinding', 'Page.createIsolatedWorld']);
   cdp.emit('Runtime.executionContextCreated', mainCtx(7));
   assert.deepEqual(cdp.sent[1].params, { name: '__agyLiteHost' });
   const call = async (payload) => {
@@ -75,7 +75,7 @@ test('host re-attaches after socket close', async () => {
   let connects = 0;
   const host = mkHost(cdp, async () => 1, { connect: async () => { connects++; return cdp; } });
   host.start();
-  await until(() => connects === 1 && cdp.sent.length >= 6);
+  await until(() => connects === 1 && cdp.sent.length >= 8);
   cdp.emit('close');
   await until(() => connects === 2);
   host.stop();
@@ -87,7 +87,7 @@ async function attached(extraHost = {}) {
   cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
   const host = mkHost(cdp, async (m) => ({ m }), extraHost);
   host.start();
-  await until(() => cdp.sent.length >= 6);
+  await until(() => cdp.sent.length >= 8);
   const call = async (contextId, id) => {
     const n = cdp.sent.length;
     cdp.emit('Runtime.bindingCalled', { name: '__agyLiteHost', payload: JSON.stringify({ id, method: 'x', params: {} }), executionContextId: contextId });
@@ -150,7 +150,7 @@ test('oversized or unserializable replies become errors (I6)', async () => {
   cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
   const host = mkHost(cdp, async (m) => (m === 'huge' ? 'x'.repeat(5 * 1024 * 1024) : 10n));
   host.start();
-  await until(() => cdp.sent.length >= 6);
+  await until(() => cdp.sent.length >= 8);
   cdp.emit('Runtime.executionContextCreated', mainCtx(7));
   const call = async (id, method) => {
     const n = cdp.sent.length;
@@ -163,5 +163,42 @@ test('oversized or unserializable replies become errors (I6)', async () => {
   assert.deepEqual(decode(big.params.expression, 1), { ok: false, error: 'REPLY_TOO_LARGE' });
   const bigint = await call(2, 'bigint');
   assert.deepEqual(decode(bigint.params.expression, 2), { ok: false, error: 'REPLY_UNSERIALIZABLE' });
+  host.stop();
+});
+
+test('native.exposeScope goes to exposeNative, is cached per context and retried after 30 s on failure', async () => {
+  let t = 1000;
+  const results = [{ ok: false, error: 'NO_SCOPE' }, { ok: true, keys: 17000 }];
+  const exposeCalls = [];
+  const exposeNative = async (client, contextId) => { exposeCalls.push(contextId); return results[Math.min(exposeCalls.length - 1, results.length - 1)]; };
+  const dispatched = [];
+  const cdp = fakeCdp();
+  cdp.send = async (method, params) => { cdp.sent.push({ method, params }); return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'T1' } } } : {}; };
+  const host = mkHost(cdp, async (m) => { dispatched.push(m); return null; }, { exposeNative, now: () => t });
+  host.start();
+  await until(() => cdp.sent.length >= 8);
+  cdp.emit('Runtime.executionContextCreated', mainCtx(7));
+  const call = async (id) => {
+    const n = cdp.sent.length;
+    cdp.emit('Runtime.bindingCalled', { name: '__agyLiteHost', payload: JSON.stringify({ id, method: 'native.exposeScope', params: {} }), executionContextId: 7 });
+    await until(() => cdp.sent.length > n);
+    return decode(cdp.sent[n].params.expression, id);
+  };
+  assert.deepEqual(await call(1), { ok: true, result: { ok: false, error: 'NO_SCOPE' } });
+  t += 29000;
+  assert.deepEqual(await call(2), { ok: true, result: { ok: false, error: 'NO_SCOPE' } });
+  assert.equal(exposeCalls.length, 1);
+  t += 2000; // > 30 s since the failure
+  assert.deepEqual(await call(3), { ok: true, result: { ok: true, keys: 17000 } });
+  assert.equal(exposeCalls.length, 2);
+  t += 3600000; // success is cached forever
+  assert.deepEqual(await call(4), { ok: true, result: { ok: true, keys: 17000 } });
+  assert.equal(exposeCalls.length, 2);
+  assert.deepEqual(dispatched, []);
+  cdp.emit('Runtime.executionContextsCleared');
+  cdp.emit('Runtime.executionContextCreated', mainCtx(7));
+  await call(5);
+  assert.equal(exposeCalls.length, 3);
+  assert.deepEqual(exposeCalls, [7, 7, 7]);
   host.stop();
 });
