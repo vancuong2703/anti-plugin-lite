@@ -73,3 +73,14 @@ test('N1: an unconfirmed stored ceiling is downgraded to read-only once and save
   fs.writeFileSync(path.join(dir2, 'settings.json'), JSON.stringify({ externalPermission: 'workspace-exec', externalPermissionConfirmedAt: '2026-12-01T10:00:00.000Z' }));
   assert.equal(createSettingsStore(dir2).get().externalPermission, 'workspace-exec');
 });
+
+test('M3: a corrupt settings.json is kept aside and writes keep a .bak', (t) => {
+  const dir = tmp(t);
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{bad');
+  const store = createSettingsStore(dir);
+  assert.equal(store.get().enabled, true);
+  assert.equal(fs.readdirSync(dir).filter((f) => f.startsWith('settings.json.corrupt-')).length, 1);
+  store.set({ outline: false });
+  store.set({ compact: false });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'settings.json.bak'), 'utf8')).outline, false);
+});
