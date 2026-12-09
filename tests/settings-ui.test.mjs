@@ -35,14 +35,14 @@ test('SETTINGS_UI: dependsOn, contextLimit, quotaPollSeconds, and ring color opt
 
 test('Phase 2 & 3 settings descriptions, feature registry, and EXPECTED_MOUNTED match', () => {
   const by = (k) => SETTINGS_UI.find((e) => e.key === k);
-  for (const key of ['tokenStats', 'fullTextSearch', 'subagentInfo', 'exportMarkdown', 'branching', 'messageEdit', 'fileMenu', 'runningGroup', 'moveConversation']) {
+  for (const key of ['tokenStats', 'fullTextSearch', 'subagentInfo', 'exportMarkdown', 'branching', 'messageEdit', 'fileMenu', 'runningGroup', 'moveConversation', 'importer']) {
     assert.ok(by(key)?.description?.trim().length > 0, `${key} has non-empty description`);
   }
   const ids = FEATURES.map((f) => f.id);
-  for (const id of ['context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'external-model', 'account-tracker', 'move-conversation']) {
+  for (const id of ['context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'external-model', 'account-tracker', 'move-conversation', 'importer']) {
     assert.ok(ids.includes(id), `FEATURES includes ${id}`);
   }
   for (const e of SETTINGS_UI) assert.ok(typeof e.labelEn === 'string' && e.labelEn.trim().length > 0, `${e.key} has labelEn`);
-  assert.equal(ids.length, 18);
+  assert.equal(ids.length, 19);
   assert.deepEqual(ids, EXPECTED_MOUNTED);
 });

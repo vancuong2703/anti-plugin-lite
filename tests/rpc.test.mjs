@@ -227,3 +227,87 @@ test('conversations.move validates params and delegates to moveLocalConversation
   assert.equal(calls[1].targetProjectId, 'proj-lsd');
   assert.equal(calls[1].dryRun, false);
 });
+
+test('import.* RPCs redact MCP secrets, enforce approval gate, and honor importer setting', async () => {
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-imp-'));
+  const settings = createSettingsStore(d);
+  let allowApprove = false;
+  const execCalls = [];
+  const fakePlan = {
+    summary: { projectsToCreate: 1, conversationsNew: 1, mcpToImport: 1 },
+    projects: [],
+    conversations: [],
+    memories: [],
+    mcpServers: [{
+      name: 'secret-srv',
+      source: 'claude-code',
+      status: 'import',
+      config: { command: 'npx', env: { API_KEY: 'sk-super-secret-123' } },
+      preview: { command: 'npx', envKeys: ['API_KEY'], variables: [] },
+      warnings: [],
+    }],
+    skills: [],
+    agents: [],
+    instructions: [],
+    warnings: [],
+    existingProjects: [],
+  };
+  const rpc = createRpc({
+    settings,
+    appData: d,
+    dataDir: d,
+    deps: {
+      confirmNative: async () => allowApprove,
+      scanClaudeCode: () => ({ source: 'claude-code', available: true, root: d, projects: [], conversations: [], memories: [], mcpServers: [], skills: [], commands: [], prompts: [], agents: [], instructions: [], errors: [] }),
+      planImport: () => fakePlan,
+      executeImport: (args) => { execCalls.push(args); return { ok: true, projectsCreated: 1, conversationsImported: 1, plugin: { written: false }, errors: [] }; },
+      readImportLedger: () => ({ version: 1, entries: [{ source: 'claude-code', sourceSessionId: 's1', title: 'Hi' }] }),
+      pickChatGptFile: async () => ({ ok: true, filePath: 'C:\\Downloads\\chatgpt.zip' }),
+    },
+  });
+
+  // 1. Scan strips raw MCP config so secrets never reach the renderer
+  const scanned = await rpc('import.scan', { sources: ['claude-code'] });
+  assert.equal(scanned.ok, true);
+  assert.ok(scanned.scanId);
+  assert.equal(scanned.plan.mcpServers.length, 1);
+  assert.equal('config' in scanned.plan.mcpServers[0], false);
+  assert.deepEqual(scanned.plan.mcpServers[0].preview.envKeys, ['API_KEY']);
+
+  // 2. import.plan reuses cached scan and stays redacted
+  const replanned = await rpc('import.plan', { scanId: scanned.scanId });
+  assert.equal(replanned.ok, true);
+  assert.equal('config' in replanned.plan.mcpServers[0], false);
+  await assert.rejects(rpc('import.plan', { scanId: 'missing_id' }), /^Error: SCAN_NOT_FOUND$/);
+
+  // 3. import.apply denied by approval broker does NOT execute
+  allowApprove = false;
+  const denied = await rpc('import.apply', { scanId: scanned.scanId, selection: { conversationKeys: ['claude-code::s1'] } });
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, 'confirm-denied');
+  assert.equal(execCalls.length, 0);
+
+  // 4. import.apply approved invokes executeImport
+  allowApprove = true;
+  const applied = await rpc('import.apply', { scanId: scanned.scanId, selection: { conversationKeys: ['claude-code::s1'] } });
+  assert.equal(applied.ok, true);
+  assert.equal(execCalls.length, 1);
+
+  // 5. import.history & import.pickFile & autoDiscoverChatGpt
+  const hist = await rpc('import.history', {});
+  assert.equal(hist.ok, true);
+  assert.equal(hist.entries.length, 1);
+  const picked = await rpc('import.pickFile', {});
+  assert.equal(picked.ok, true);
+  assert.equal(picked.filePath, 'C:\\Downloads\\chatgpt.zip');
+  const autoScan = await rpc('import.scan', { sources: ['claude-code', 'chatgpt'], autoDiscoverChatGpt: true });
+  assert.equal(autoScan.ok, true);
+  assert.equal(autoScan.chatgptFile, null);
+  assert.equal(autoScan.sources.find((s) => s.source === 'chatgpt')?.errors.length, 0);
+
+  // 6. Disabling importer setting blocks all import.* RPCs
+  settings.set({ importer: false });
+  await assert.rejects(rpc('import.scan', { sources: ['claude-code'] }), /^Error: DISABLED$/);
+  await assert.rejects(rpc('import.history', {}), /^Error: DISABLED$/);
+  await assert.rejects(rpc('import.pickFile', {}), /^Error: DISABLED$/);
+});

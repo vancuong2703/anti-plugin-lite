@@ -236,7 +236,7 @@ test('general lists unavailable features', () => {
   } finally { m.un(); m.restore(); }
 });
 
-test('ui page collapses ring color pickers by default and expands on click; import shows placeholder', () => {
+test('ui page collapses ring color pickers by default and expands on click; import renders wizard', async () => {
   const env = setup();
   const m = mountPanel(env);
   try {
@@ -255,7 +255,23 @@ test('ui page collapses ring color pickers by default and expands on click; impo
     assert.equal('aria-current' in navBy(panel, 'general').attrs, false);
     assert.match(panel.textContent, /\(chưa có\)/);
     navBy(panel, 'import').click();
-    assert.match(panel.textContent, /Sẽ có ở bản tiếp theo\./);
+    await tick();
+    assert.ok(find(panel, '[data-agy-lite-import-wizard]'));
+    // Opening the Import tab must NOT auto-scan; user picks a source first
+    assert.notEqual(env.last?.[0], 'import.scan');
+    const launchClaude = find(panel, '[data-agy-lite-import-launch="claude-code"]');
+    assert.ok(launchClaude);
+    assert.ok(find(panel, '[data-agy-lite-import-launch="codex"]'));
+    assert.ok(find(panel, '[data-agy-lite-import-launch="chatgpt"]'));
+    launchClaude.click();
+    await tick();
+    assert.equal(env.last?.[0], 'import.scan');
+    assert.deepEqual(env.last?.[1]?.sources, ['claude-code']);
+    assert.ok(find(env.body, '[data-agy-lite-import-modal="claude-code"]'));
+    // Pressing Escape closes only the dedicated Import modal while keeping the Agy Lite panel open
+    for (const f of [...(env.docListeners.keydown ?? [])]) f({ key: 'Escape' });
+    assert.equal(find(env.body, '[data-agy-lite-import-modal]'), null);
+    assert.ok(find(env.body, '[data-agy-lite-panel]'));
     assert.deepEqual(rowKeys(panel), []);
   } finally { m.un(); m.restore(); }
 });

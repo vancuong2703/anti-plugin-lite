@@ -5,7 +5,7 @@
 // while the sidecar applies it anyway (I2). Every caller of these methods inherits it; an explicit
 // opts.timeoutMs still wins.
 export const APPROVAL_RPC_TIMEOUT_MS = 130000;
-export const APPROVAL_METHODS = new Set(['settings.set', 'providers.upsert', 'file.openWith', 'file.reveal', 'file.attach', 'external.run']);
+export const APPROVAL_METHODS = new Set(['settings.set', 'providers.upsert', 'file.openWith', 'file.reveal', 'file.attach', 'external.run', 'import.apply', 'import.pickFile']);
 
 export function createRpcClient({ host, timeoutMs = 15000 } = {}) {
   const pending = new Map();

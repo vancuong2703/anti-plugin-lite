@@ -4,7 +4,7 @@ import { createRpcClient, APPROVAL_RPC_TIMEOUT_MS, APPROVAL_METHODS } from '../r
 
 test('approval-capable RPCs wait 130 s by default; others keep the client timeout (I2)', async () => {
   assert.equal(APPROVAL_RPC_TIMEOUT_MS, 130_000);
-  assert.deepEqual([...APPROVAL_METHODS].sort(), ['external.run', 'file.attach', 'file.openWith', 'file.reveal', 'providers.upsert', 'settings.set']);
+  assert.deepEqual([...APPROVAL_METHODS].sort(), ['external.run', 'file.attach', 'file.openWith', 'file.reveal', 'import.apply', 'import.pickFile', 'providers.upsert', 'settings.set']);
   const timers = [];
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms) => { timers.push(ms); return realSetTimeout(() => {}, 0); };
@@ -16,5 +16,5 @@ test('approval-capable RPCs wait 130 s by default; others keep the client timeou
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
-  assert.deepEqual(timers, [130_000, 130_000, 130_000, 130_000, 130_000, 130_000, 15_000, 5_000]);
+  assert.deepEqual(timers, [130_000, 130_000, 130_000, 130_000, 130_000, 130_000, 130_000, 130_000, 15_000, 5_000]);
 });

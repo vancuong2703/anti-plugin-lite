@@ -17,6 +17,7 @@ import { runningGroupFeature } from './running-group.js';
 import { externalModelFeature } from './external-model.js';
 import { accountTrackerFeature } from './account-tracker.js';
 import { moveConversationFeature } from './move-conversation.js';
+import { importerFeature } from './importer.js';
 
 export const FEATURES = [
   createPanelFeature(),
@@ -37,4 +38,5 @@ export const FEATURES = [
   externalModelFeature,
   accountTrackerFeature,
   moveConversationFeature,
+  importerFeature,
 ];

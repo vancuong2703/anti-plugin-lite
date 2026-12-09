@@ -5,6 +5,7 @@ import { SETTINGS_UI, localizeGroup, localizeSetting } from '../settings-ui.js';
 import { formatTokens } from '../core/format.js';
 import { navigateToConversation } from '../core/navigate.js';
 import { fmtCountdown, fmtReset, quotaRingColor } from './quota.js';
+import { createImportWizard } from './import-wizard.js';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -127,7 +128,7 @@ function makeQuotaRing(percent, color) {
 
 const NAV_GROUPS = [
   ['Agy Lite', 'Agy Lite', [['general', 'Chung', 'General'], ['ui', 'Giao diện', 'Interface'], ['data', 'Dữ liệu', 'Data'], ['agent', 'Agent', 'Agent'], ['conversation', 'Hội thoại', 'Conversations']]],
-  ['Công cụ', 'Tools', [['accounts', 'Tài khoản', 'Accounts'], ['providers', 'Nhà cung cấp API', 'API Providers'], ['stats', 'Thống kê', 'Statistics'], ['import', 'Nhập hội thoại', 'Import']]],
+  ['Công cụ', 'Tools', [['accounts', 'Tài khoản', 'Accounts'], ['providers', 'Nhà cung cấp API', 'API Providers'], ['stats', 'Thống kê', 'Statistics'], ['import', 'Nhập dữ liệu', 'Import']]],
 ];
 const PAGES = {
   general: ['Chung', 'General', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.', 'Enable or disable Agy Lite and inspect feature status.'],
@@ -138,7 +139,7 @@ const PAGES = {
   accounts: ['Tài khoản', 'Accounts', 'Tài khoản đang đăng nhập, quota hiện tại và dự đoán hồi 100% quota của các tài khoản đã đăng xuất.', 'Current signed-in account, live quota, and 100% recovery prediction for signed-out accounts.'],
   providers: ['Nhà cung cấp API', 'API Providers', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…', 'Attach external API keys for OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
   stats: ['Thống kê', 'Statistics', 'Thống kê token theo hội thoại và toàn bộ.', 'Token usage per conversation and overall.'],
-  import: ['Nhập hội thoại', 'Import conversations', 'Nhập hội thoại từ Claude Code và ChatGPT.', 'Import conversations from Claude Code and ChatGPT.'],
+  import: ['Nhập dữ liệu', 'Import data', 'Tự động quét và nhập dự án, hội thoại gốc từ Claude Code, ứng dụng ChatGPT / Codex và ChatGPT Web Export.', 'Automatically scan and import projects and native conversations from Claude Code, ChatGPT / Codex App, and ChatGPT Web Export.'],
 };
 
 const PROTOCOL_OPTIONS = [
@@ -168,6 +169,7 @@ export function createPanelFeature() {
       let overlay = null;
       let contentEl = null;
       let navEl = null;
+      let importWizard = null;
       let searchEl = null;
       let page = 'general';
       let query = '';
@@ -714,6 +716,26 @@ export function createPanelFeature() {
       const textRow = (t, i) => rowEl(t, '', null, { id: `t${i}` });
       const muted = (t) => el('div', { class: 'text-muted-foreground' }, t);
 
+      importWizard = createImportWizard({
+        rpc,
+        getLang: () => L(),
+        getSettings: () => settings,
+        onEnableImporter: () => change({ importer: true }),
+        getLocalProjects: () => {
+          try {
+            const list = ctx.caps?.projects?.list?.() ?? [];
+            return Array.isArray(list) ? list.filter((p) => p?.id && p?.name).map((p) => ({ id: p.id, name: p.name })) : [];
+          } catch { return []; }
+        },
+        C,
+        INPUT_CLS,
+        section,
+        rowEl,
+        searchIcon,
+        closeIcon,
+        chevronIcon,
+      });
+
       function loadStats() {
         const seq = ++statsSeq;
         if (!settings.tokenStats) { stats = { status: 'idle', data: null, err: '' }; return; }
@@ -1051,6 +1073,7 @@ export function createPanelFeature() {
         if (page === 'stats') return statsBody();
         if (page === 'providers') return providersBody();
         if (page === 'accounts') return accountsBody();
+        if (page === 'import') return [importWizard.render()];
         if (page === 'general') {
           const on = !!settings.enabled;
           const version = ctx.version ?? globalThis.__agyLite?.version;
@@ -1193,6 +1216,7 @@ export function createPanelFeature() {
         stopAccountsTimer();
         colorExpanded = false;
         selectCtl.close();
+        importWizard?.closeModal();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
         statsSeq++;
@@ -1252,6 +1276,7 @@ export function createPanelFeature() {
         openPath = pathname();
         onKey = (ev) => {
           if (ev.key !== 'Escape') return;
+          if (importWizard?.closeModal()) { ev.stopPropagation?.(); return; }
           if (selectCtl.close()) { ev.stopPropagation?.(); return; }
           close();
         };
@@ -1280,6 +1305,7 @@ export function createPanelFeature() {
         document.removeEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
         unsub();
         close();
+        importWizard?.unmount();
         document.querySelector(ENTRY)?.remove();
         removeStyle();
       };

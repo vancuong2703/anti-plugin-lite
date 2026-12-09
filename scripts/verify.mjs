@@ -22,6 +22,7 @@ export const EXPECTED_MOUNTED = [
   'external-model',
   'account-tracker',
   'move-conversation',
+  'importer',
 ];
 
 export const VERIFY_EXPRESSION = `(() => {
