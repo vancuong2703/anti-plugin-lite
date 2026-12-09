@@ -453,3 +453,10 @@ test('I3: error bodies are short and HTML is never echoed; remote cannot redirec
     { fetcher: async () => jsonRes('', 302, { location: 'https://localhost:8443/admin' }) });
   assert.equal(redir2.ok, false);
 });
+
+test('N-m4: IPv4-compatible, IPv4-translated and 6to4 IPv6 forms are blocked', async () => {
+  const { isBlockedAddress } = await import('../lib/ai-provider.mjs');
+  for (const a of ['::7f00:1', '::a9fe:a9fe', '::ffff:0:a00:1', '2002:c0a8:101::1']) assert.equal(isBlockedAddress(a), true, a);
+  for (const a of ['2606:4700::1111', '::ffff:8.8.8.8', '2001:4860:4860::8888']) assert.equal(isBlockedAddress(a), false, a);
+  assert.equal(validateAiEndpoint({ protocol: 'openai', baseUrl: 'https://[::a9fe:a9fe]/v1', apiKey: 'k' }).code, 'blocked-address');
+});
