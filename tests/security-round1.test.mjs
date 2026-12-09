@@ -39,7 +39,8 @@ test('N1: raising the ceiling to workspace-write needs a native confirmation and
   const before = Date.now();
   const r = await yes.rpc('settings.set', { patch: { externalPermission: 'workspace-write' } });
   assert.equal(r.externalPermission, 'workspace-write');
-  assert.ok(Date.parse(r.externalPermissionConfirmedAt) >= before - 1000);
+  assert.ok(Date.parse(yes.settings.confirmedAt()) >= before - 1000);
+  assert.equal(r.externalPermissionConfirmedAt, undefined, 'marker is not exposed to the page');
   // Survives a reload (marker present), and write -> exec is another raise.
   assert.equal(createSettingsStore(yes.dir).get().externalPermission, 'workspace-write');
   await yes.rpc('settings.set', { patch: { externalPermission: 'workspace-exec' } });
@@ -52,7 +53,7 @@ test('N1: raising the ceiling to workspace-write needs a native confirmation and
 test('N1: a page-supplied confirmation marker is stripped', async (t) => {
   const s = setup(t, false);
   const r = await s.rpc('settings.set', { patch: { externalPermissionConfirmedAt: '2026-01-01T00:00:00.000Z', outline: false } });
-  assert.equal(r.externalPermissionConfirmedAt, '');
+  assert.equal(s.settings.confirmedAt(), '');
   await assert.rejects(s.rpc('settings.set', { patch: { externalPermissionConfirmedAt: '2026-01-01T00:00:00.000Z', externalPermission: 'workspace-write' } }), /CONFIRM_DENIED/);
   // Directly on the store without `trusted`, the marker is dropped too, so the raise does not stick.
   const store = createSettingsStore(tmp(t));
