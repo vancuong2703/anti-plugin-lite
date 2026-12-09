@@ -53,7 +53,7 @@ test('accountTrackerFeature syncs sign-in with quota, handles quota-updated even
 
   try {
     const unmount = accountTrackerFeature.mount({
-      caps: { store, service },
+      caps: { store, quota: service },
       rpc: { call: async (m, p) => { synced.push([m, p]); return { ok: true }; } },
     });
 

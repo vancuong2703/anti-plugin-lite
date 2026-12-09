@@ -71,9 +71,9 @@ export const composerBarFeature = {
   id: 'composer-bar',
   settingKey: 'composerBar',
   extraSettingKeys: ['language', 'quotaPollSeconds', 'quota5hColor', 'quotaWeekColor', 'contextColor'],
-  requires: ['service'],
+  requires: ['quota'],
   mount(ctx) {
-    const service = ctx.caps.service;
+    const service = ctx.caps.quota;
     const lang = getLang(ctx.settings);
     const pollSec = Number(ctx.settings?.quotaPollSeconds) || DEFAULT_POLL_SECONDS;
     const pollTicks = Math.max(1, Math.round(pollSec / 2));

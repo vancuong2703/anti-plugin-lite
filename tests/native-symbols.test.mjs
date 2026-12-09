@@ -63,7 +63,7 @@ test('resolveCapabilities populates cascadeSchema and lexical when scope has nat
   assert.equal(r.caps.cascadeSchema.segmentName, 'ogd');
   assert.ok(r.caps.lexical);
   assert.equal(r.caps.lexical.HU, scope.IN);
-  assert.deepEqual(r.missing, ['service', 'store', 'router']);
+  assert.deepEqual(r.missing, ['service', 'quota', 'store', 'router']);
   resetNativeSymbolsCache();
 });
 

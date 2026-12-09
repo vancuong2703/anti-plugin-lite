@@ -107,7 +107,7 @@ test('composer-bar mount: attaches next to trigger, re-attaches after re-render,
     const session = { subscribe: (f) => { sessionFn = f; return () => { sessionFn = null; }; } };
     let calls = []; let fail = false;
     const service = { retrieveUserQuotaSummary: async (a) => { calls.push(a); if (fail) throw new Error('x'); return fixture; } };
-    const un = composerBarFeature.mount({ caps: { service }, ticker, session });
+    const un = composerBarFeature.mount({ caps: { quota: service }, ticker, session });
     const tick = async () => { for (const f of subs) f(); await new Promise((r) => setImmediate(r)); };
     const root = parent.children[1];
     assert.equal(root.attrs['data-agy-lite-root'], 'composer-bar');
@@ -203,7 +203,7 @@ test('composer-bar mount: bar is next sibling of the flex anchor; re-attach does
     const ticker = { subscribe: (f) => { subs.add(f); return () => subs.delete(f); } };
     const session = { subscribe: () => () => {} };
     const service = { retrieveUserQuotaSummary: async () => fixture };
-    const un = composerBarFeature.mount({ caps: { service }, ticker, session });
+    const un = composerBarFeature.mount({ caps: { quota: service }, ticker, session });
     const root = flexRow.children[1];
     assert.equal(root.attrs['data-agy-lite-root'], 'composer-bar');
     assert.equal(root.previousSibling, nodes[1]);
@@ -276,7 +276,7 @@ test('custom quotaPollSeconds and interactive quota popover open, refresh, close
     const calls = [];
     const service = { retrieveUserQuotaSummary: async (a) => { calls.push(a); return fixture; } };
     const un = composerBarFeature.mount({
-      caps: { service }, ticker, session,
+      caps: { quota: service }, ticker, session,
       settings: { quotaPollSeconds: 60, quota5hColor: '#22c55e', quotaWeekColor: '#3b82f6', contextColor: '#22c55e' },
     });
     const tick = async () => { for (const f of subs) f(); await new Promise((r) => setImmediate(r)); };
