@@ -215,3 +215,33 @@ test('action:* kinds skip the cooldown and the 5-per-10-min cap, with their own 
   t += 600_001;
   assert.equal(await b.request(req({ kind })), 'once', 'window rolls over');
 });
+
+test('N3: queued non-action requests share the 120 s budget and expire instead of flashing past timeout', async () => {
+  let t = 10_000;
+  const seen = [];
+  const releases = [];
+  const b = createApprovalBroker({
+    now: () => t,
+    maxQueueWaitMs: 120_000,
+    minDisplayMs: 10_000,
+    showInApp: (r) => { seen.push(r); return new Promise((res) => releases.push(res)); },
+  });
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const p1 = b.request(req({ kind: 'k1' }));
+  await tick();
+  const p2 = b.request(req({ kind: 'k2' }));
+  const p3 = b.request(req({ kind: 'k3' }));
+  // First prompt takes 40 s -> second gets remaining 80 s timeoutMs
+  t += 40_000;
+  releases[0]('once');
+  assert.equal(await p1, 'once');
+  await tick();
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].timeoutMs, 80_000);
+  // Second takes another 75 s (total wait for p3 = 115 s -> remaining 5 s < 10 s minDisplayMs -> denied without prompt)
+  t += 75_000;
+  releases[1]('once');
+  assert.equal(await p2, 'once');
+  assert.equal(await p3, 'deny');
+  assert.equal(seen.length, 2, 'p3 denied without showing a stale card');
+});

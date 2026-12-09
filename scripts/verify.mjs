@@ -30,6 +30,7 @@ export const VERIFY_EXPRESSION = `(() => {
     version: a ? a.version ?? null : null,
     mounted: a ? a.registry.mounted() : [],
     unavailable: a ? a.registry.unavailable() : [],
+    nativeScope: !!globalThis.__agyLiteNativeScope,
   };
 })()`;
 
@@ -41,7 +42,7 @@ async function main() {
   catch (e) { console.error(`verify: cannot list targets on port ${port}: ${e.message}`); return 1; }
   const hubs = list.filter(isHubTarget);
   if (!hubs.length) { console.error('verify: no hub target found'); return 1; }
-  let result = { attached: false, version: null, mounted: [], unavailable: [] };
+  let result = { attached: false, version: null, mounted: [], unavailable: [], nativeScope: false };
   for (const t of hubs) {
     const cdp = await connectCdp(t.webSocketDebuggerUrl);
     try {

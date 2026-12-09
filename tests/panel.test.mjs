@@ -385,6 +385,9 @@ test('stats: range row, default 7d, loading then totals and footer', async () =>
     assert.deepEqual(calls, [['stats.usage', { range: '7d' }]]);
     assert.match(panel.textContent, /Đang quét…/);
     assert.deepEqual(['today', '7d', 'all'].map((v) => rangeBtn(panel, v).textContent), ['Hôm nay', '7 ngày', 'Tất cả']);
+    assert.equal(find(panel, '[data-agy-lite-ranges]').attrs['data-slot'], 'toggle-group');
+    assert.equal(rangeBtn(panel, '7d').attrs['data-pressed'], '');
+    assert.equal('data-pressed' in rangeBtn(panel, 'all').attrs, false);
     assert.match(rangeBtn(panel, '7d').className, /bg-background text-foreground/);
     assert.match(rangeBtn(panel, 'all').className, /text-muted-foreground/);
     d.res(REPLY); await tick(); await tick();
@@ -465,6 +468,14 @@ test('ui: quotaPollSeconds select and ring color controls call settings.set and 
     const opt30 = find(popup, '[data-agy-lite-option="30"]');
     const opt60 = find(popup, '[data-agy-lite-option="60"]');
     assert.equal(opt30.attrs['aria-selected'], 'true');
+    assert.equal(opt30.attrs['data-highlighted'], '');
+    assert.match(opt30.className, /bg-secondary text-foreground/);
+    assert.ok(!popup.children[0].className.includes('scrollbar-none'), 'short list does not hide scrollbar');
+    assert.ok(!popup.children[0].className.includes('max-h-60'), '6 options are never clipped');
+    opt60.listeners.mouseenter[0]({});
+    assert.equal('data-highlighted' in opt30.attrs, false);
+    assert.equal(opt60.attrs['data-highlighted'], '');
+    assert.match(opt60.className, /bg-secondary text-foreground/);
     assert.ok(walk(opt30).find((n) => n.attrs.d?.startsWith('M382-240')));
     assert.equal(walk(opt60).find((n) => n.attrs.d?.startsWith('M382-240')), undefined);
     assert.match(opt60.textContent, /Cập nhật mỗi phút/);
@@ -658,6 +669,61 @@ test('accounts page displays active account, signed-out recovering/ready account
     find(panel, '[data-agy-lite-account-del="ready@gmail.com"]').click();
     await tick(); await tick();
     assert.equal(find(panel, '[data-agy-lite-account-row="ready@gmail.com"]'), null);
+  } finally { m.un(); m.restore(); }
+});
+
+test('T2: externalPermission shows Ask every time option and workspace approvals list with Revoke (VI & EN)', async () => {
+  const env = setup();
+  let grants = [
+    { workspaceRoot: 'C:\\proj\\alpha', action: 'write', grantedAt: '2026-12-09T02:00:00.000Z' },
+    { workspaceRoot: 'C:\\proj\\alpha', action: 'exec', grantedAt: '2026-12-09T02:05:00.000Z' },
+  ];
+  const calls = [];
+  let cur = { enabled: true, language: 'vi', externalModels: true, externalMode: 'native', externalPermission: 'ask' };
+  const rpc = {
+    call: async (method, params) => {
+      calls.push([method, params]);
+      if (method === 'providers.list') return { providers: [], presets: [] };
+      if (method === 'approvals.list') return { grants: [...grants] };
+      if (method === 'approvals.revoke') {
+        grants = grants.filter((g) => !(g.workspaceRoot === params.workspaceRoot && g.action === params.action));
+        return { ok: true, removed: true, grants: [...grants] };
+      }
+      if (method === 'settings.set') { cur = { ...cur, ...params.patch }; return cur; }
+      return { ok: true };
+    },
+  };
+  const m = mountPanel(env, {
+    rpc,
+    settings: cur,
+    registry: { registeredKeys: () => ['externalModels', 'externalMode', 'externalPermission', 'externalDefaultModel', 'externalSubagents'], unavailable: () => [] },
+  });
+  try {
+    env.settingsBtn.previousSibling.click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'agent').click();
+    await tick(); await tick();
+    assert.match(panel.textContent, /Hỏi mỗi lần/);
+    assert.match(panel.textContent, /Luôn cho workspace này/);
+    assert.match(panel.textContent, /Ghi\/sửa file/);
+    assert.match(panel.textContent, /Chạy lệnh/);
+    const revokeWrite = find(panel, '[data-agy-lite-approval-revoke="C:\\proj\\alpha::write"]');
+    assert.ok(revokeWrite);
+    revokeWrite.click();
+    await tick(); await tick();
+    assert.equal(find(panel, '[data-agy-lite-approval-revoke="C:\\proj\\alpha::write"]'), null);
+    assert.ok(find(panel, '[data-agy-lite-approval-revoke="C:\\proj\\alpha::exec"]'));
+
+    // Switch to English and check Providers page also displays the section in English
+    navBy(panel, 'general').click();
+    find(panel, '[data-agy-lite-setting="language"]').click();
+    find(find(env.body, '[data-agy-lite-select-popup="language"]'), '[data-agy-lite-option="en"]').click();
+    await tick();
+    navBy(panel, 'providers').click();
+    await tick(); await tick();
+    assert.match(panel.textContent, /Ask every time/);
+    assert.match(panel.textContent, /Always for this workspace/);
+    assert.match(panel.textContent, /Revoke/);
   } finally { m.un(); m.restore(); }
 });
 

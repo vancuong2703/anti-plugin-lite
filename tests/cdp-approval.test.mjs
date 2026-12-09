@@ -243,3 +243,13 @@ test('m2: the card carries its own expiry, and a failed mount is cancelled in th
     s.host.stop();
   }
 });
+
+test('N3: showInApp respects a smaller per-request timeoutMs', async () => {
+  const { cdp, host } = await setup({}, { approvalTimeoutMs: 5000 });
+  cdp.emit('Runtime.executionContextCreated', world(50));
+  const p = host.showInApp({ ...REQ, timeoutMs: 40 });
+  await until(() => cardEvals(cdp).length === 1);
+  assert.match(cardEvals(cdp)[0].params.expression, /"expiresInMs":5040/);
+  assert.deepEqual(await p.then((v) => ({ v })), { v: 'deny' });
+  host.stop();
+});

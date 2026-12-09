@@ -35,16 +35,16 @@ const C = {
   navUns: 'flex items-center gap-1.5 w-full px-2.5 py-1.5 rounded-lg cursor-pointer border-none text-left transition-colors outline-none no-focus-ring bg-transparent hover:bg-sidebar-muted',
   navUnsSpan: 'transition-colors select-none truncate flex-1 text-secondary-foreground group-hover/nav-item:text-foreground',
   title: 'text-2xl m-0 font-medium truncate flex-1 text-foreground',
-  row: 'py-2.5 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
+  row: 'py-2 px-3 w-full bg-transparent flex justify-between gap-4 items-center',
   sw: 'relative inline-flex items-center rounded-full transition-colors duration-200 ease-in-out shrink-0 h-6 w-11',
   knob: 'inline-block rounded-full bg-white transition-transform duration-200 ease-in-out shadow-sm h-4 w-4',
   btn: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-secondary text-secondary-foreground hover:bg-secondary/80 hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
   btnPrimary: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-primary text-primary-foreground hover:opacity-90 border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-3',
   btnGhost: 'agy-button agy-button-sm inline-flex items-center font-medium transition-colors select-none outline-none no-focus-ring cursor-pointer justify-center disabled:opacity-50 bg-transparent text-muted-foreground hover:bg-secondary hover:text-foreground border-none h-7 text-sm leading-none whitespace-nowrap shrink-0 rounded-full gap-1.5 px-2.5',
   badge: 'text-[10px] font-semibold leading-none bg-secondary text-secondary-foreground px-1.5 py-0.5 rounded-full select-none border border-border whitespace-nowrap shrink-0',
-  segWrap: 'inline-flex w-fit items-center rounded-full bg-secondary p-0.5 border border-border',
-  segActive: 'px-2.5 h-6 rounded-full text-sm font-medium bg-background text-foreground shadow-sm cursor-pointer border-none transition-all whitespace-nowrap',
-  segIdle: 'px-2.5 h-6 rounded-full text-sm font-normal bg-transparent text-muted-foreground hover:text-foreground cursor-pointer border-none transition-all whitespace-nowrap',
+  segWrap: 'inline-flex w-fit items-center rounded-lg border border-border bg-secondary/20 p-0.5 gap-0.5 select-none h-7',
+  segActive: 'inline-flex items-center justify-center transition-colors outline-none cursor-pointer border-none shrink-0 select-none h-full text-sm px-2.5 rounded-md whitespace-nowrap bg-background text-foreground',
+  segIdle: 'inline-flex items-center justify-center transition-colors outline-none cursor-pointer border-none shrink-0 select-none h-full text-sm px-2.5 rounded-md whitespace-nowrap bg-transparent text-muted-foreground hover:text-foreground',
 };
 
 export const AGY_LITE_ICON_PATHS = ['M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z', 'M16 8 2 22', 'M17.5 15H9'];
@@ -59,7 +59,7 @@ function icon(size) {
 const classOf = (n) => (n && (n.className || n.getAttribute?.('class'))) || '';
 
 const CSS = `
-[data-agy-lite-entry][data-agy-lite-fallback]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-size:13px;color:var(--foreground,inherit);background:transparent;border:0;width:calc(100% - 8px);text-align:left}
+[data-agy-lite-entry][data-agy-lite-fallback]{display:flex;align-items:center;gap:8px;padding:6px 12px;margin:2px 4px;border-radius:6px;cursor:pointer;font-family:var(--agy-lite-font-family,inherit);font-size:13px;color:var(--foreground,inherit);background:transparent;border:0;width:calc(100% - 8px);text-align:left}
 [data-agy-lite-entry][data-agy-lite-fallback]:hover{background:var(--accent,rgba(128,128,128,.18))}
 [data-agy-lite-entry][data-active="true"]{background:var(--sidebar-muted,rgba(128,128,128,.18))}
 .agy-acc-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding-top:6px}
@@ -183,6 +183,8 @@ export function createPanelFeature() {
       let accState = { status: 'idle', active: null, history: [], readyCount: 0, err: '' };
       let accSeq = 0;
       let accTimer = null;
+      let approvalsState = { status: 'idle', grants: [], err: '' };
+      let appSeq = 0;
       let colorExpanded = false;
       const L = () => getLang(settings);
       const selectCtl = createSelectController();
@@ -257,9 +259,9 @@ export function createPanelFeature() {
       function rowEl(label, desc, ctl, { off = false, id = 'x' } = {}) {
         const labelId = `agy-lite-l-${id}`;
         const descId = `agy-lite-d-${id}`;
-        return el('div', { class: off ? `${C.row} opacity-50` : C.row, 'data-disabled': off },
+        return el('div', { class: C.row, 'data-disabled': off ? 'true' : null },
           el('div', { class: 'min-w-0 flex-1 flex flex-col gap-0.5' },
-            el('div', { class: 'flex min-w-0 items-center gap-1.5' }, el('span', { class: 'min-w-0', id: labelId }, label)),
+            el('div', { class: 'flex min-w-0 items-center gap-1.5' }, el('span', { class: off ? 'min-w-0 text-muted-foreground' : 'min-w-0', id: labelId }, label)),
             desc ? el('span', { class: 'text-sm text-muted-foreground whitespace-pre-wrap', id: descId }, desc) : null),
           ctl ? el('div', { class: 'shrink-0' }, typeof ctl === 'function' ? ctl(labelId, desc ? descId : undefined) : ctl) : null);
       }
@@ -325,6 +327,67 @@ export function createPanelFeature() {
         const m = ref.slice(sep + 2);
         const p = provState.providers.find((x) => x.id === pid);
         return p ? `${p.name} / ${m}` : m;
+      }
+
+      function loadApprovals() {
+        const seq = ++appSeq;
+        approvalsState = { ...approvalsState, status: 'loading', err: '' };
+        let req;
+        try { req = Promise.resolve(rpc.call('approvals.list', {})); } catch (e) { req = Promise.reject(e); }
+        req.then((data) => {
+          if (seq !== appSeq) return;
+          approvalsState = {
+            status: 'done',
+            grants: Array.isArray(data?.grants) ? data.grants : [],
+            err: '',
+          };
+          render();
+        }, (e) => {
+          if (seq !== appSeq) return;
+          approvalsState = { ...approvalsState, status: 'error', err: String(e?.message ?? e) };
+          render();
+        });
+      }
+
+      function approvalsSection(lang) {
+        const title = tr(lang, 'Luôn cho workspace này', 'Always for this workspace');
+        if (approvalsState.err) {
+          return section(title, [textRow(`${tr(lang, 'Lỗi', 'Error')}: ${approvalsState.err}`, 0)]);
+        }
+        const grants = approvalsState.grants;
+        const rows = grants.length
+          ? grants.map((g, i) => {
+              const actionLabel = g.action === 'exec'
+                ? tr(lang, 'Chạy lệnh', 'Run commands')
+                : tr(lang, 'Ghi/sửa file', 'Write files');
+              const labelNode = el('div', { class: 'flex items-center gap-2 min-w-0' },
+                el('span', { class: 'truncate', title: g.workspaceRoot }, g.workspaceRoot),
+                el('span', { class: C.badge }, actionLabel));
+              const desc = g.grantedAt
+                ? `${tr(lang, 'Đã cấp lúc', 'Granted')} ${fmtDateTime(g.grantedAt)}`
+                : '';
+              return rowEl(labelNode, desc, el('button', {
+                type: 'button',
+                class: C.btn,
+                'data-agy-lite-approval-revoke': `${g.workspaceRoot}::${g.action}`,
+                onclick: async () => {
+                  try {
+                    const res = await rpc.call('approvals.revoke', { workspaceRoot: g.workspaceRoot, action: g.action });
+                    if (Array.isArray(res?.grants)) {
+                      approvalsState = { status: 'done', grants: res.grants, err: '' };
+                      render();
+                    } else {
+                      loadApprovals();
+                    }
+                  } catch (e) {
+                    approvalsState = { ...approvalsState, err: String(e?.message ?? e) };
+                    render();
+                  }
+                },
+              }, tr(lang, 'Thu hồi', 'Revoke')), { id: `appr-${i}` });
+            })
+          : [textRow(tr(lang, 'Chưa có workspace nào được cấp quyền tự động.', 'No workspaces have permanent approval grants yet.'), 0)];
+        return section(title, rows);
       }
 
       function loadProviders() {
@@ -639,6 +702,7 @@ export function createPanelFeature() {
           modeDef ? settingRow(modeDef) : null,
           permDef ? settingRow(permDef) : null,
         ].filter(Boolean)));
+        out.push(approvalsSection(lang));
 
         return out;
       }
@@ -727,7 +791,7 @@ export function createPanelFeature() {
       function renderQuotaGroups(groups, { signedOut = false, lang = 'vi' } = {}) {
         const now = Date.now();
         if (!Array.isArray(groups) || !groups.length) {
-          return [el('div', { class: 'text-xs text-muted-foreground' }, tr(lang, 'Chưa có dữ liệu quota.', 'No quota data yet.'))];
+          return [el('div', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Chưa có dữ liệu quota.', 'No quota data yet.'))];
         }
         const pills = groups.map((g) => {
           const shortName = shortGroupName(g.name);
@@ -815,13 +879,13 @@ export function createPanelFeature() {
                 el('div', { class: 'flex flex-col min-w-0' },
                   el('div', { class: 'flex items-center gap-2 min-w-0' },
                     el('span', { class: 'font-medium truncate' }, act.email),
-                    act.planName ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground shrink-0' }, act.planName) : null,
+                    act.planName ? el('span', { class: C.badge }, act.planName) : null,
                     el('span', {
-                      class: 'text-xs px-1.5 py-0.5 rounded shrink-0',
-                      style: 'background:rgba(34,197,94,0.16);color:#22c55e;',
+                      class: C.badge,
+                      style: 'background:rgba(34,197,94,0.16);color:#22c55e;border-color:rgba(34,197,94,0.3);',
                     }, tr(lang, 'Đang dùng', 'Active'))),
-                  act.name ? el('span', { class: 'text-xs text-muted-foreground truncate' }, act.name) : null),
-                act.quotaUpdatedAt ? el('span', { class: 'text-xs text-muted-foreground shrink-0' }, `${tr(lang, 'Cập nhật', 'Updated')} ${fmtDateTime(act.quotaUpdatedAt)}`) : null),
+                  act.name ? el('span', { class: 'text-sm text-muted-foreground truncate' }, act.name) : null),
+                act.quotaUpdatedAt ? el('span', { class: 'text-sm text-muted-foreground shrink-0' }, `${tr(lang, 'Cập nhật', 'Updated')} ${fmtDateTime(act.quotaUpdatedAt)}`) : null),
               ...renderQuotaGroups(act.groups, { signedOut: false, lang }))]
           : [textRow(tr(lang, 'Chưa đăng nhập tài khoản nào.', 'No account currently signed in.'), 0)];
         out.push(section(tr(lang, 'Tài khoản hiện tại', 'Current account'), activeCard));
@@ -852,15 +916,15 @@ export function createPanelFeature() {
                 el('div', { class: 'flex flex-col gap-0.5 min-w-0' },
                   el('div', { class: 'flex items-center flex-wrap gap-1.5 min-w-0' },
                     el('span', { class: 'font-medium truncate' }, a.email),
-                    a.planName ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground' }, a.planName) : null,
-                    el('span', { class: 'text-xs px-1.5 py-0.5 rounded bg-secondary text-muted-foreground' }, tr(lang, 'Đã đăng xuất', 'Signed out')),
+                    a.planName ? el('span', { class: C.badge }, a.planName) : null,
+                    el('span', { class: C.badge }, tr(lang, 'Đã đăng xuất', 'Signed out')),
                     isReady
-                      ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded font-medium', style: 'background:rgba(34,197,94,0.16);color:#22c55e;' }, tr(lang, 'Sẵn sàng', 'Ready'))
+                      ? el('span', { class: C.badge, style: 'background:rgba(34,197,94,0.16);color:#22c55e;border-color:rgba(34,197,94,0.3);' }, tr(lang, 'Sẵn sàng', 'Ready'))
                       : isRecovering
-                        ? el('span', { class: 'text-xs px-1.5 py-0.5 rounded font-medium', style: 'background:rgba(245,158,11,0.18);color:#f59e0b;' }, tr(lang, 'Đang hồi', 'Recovering'))
+                        ? el('span', { class: C.badge, style: 'background:rgba(245,158,11,0.18);color:#f59e0b;border-color:rgba(245,158,11,0.32);' }, tr(lang, 'Đang hồi', 'Recovering'))
                         : null),
-                  el('span', { class: 'text-xs text-muted-foreground' }, summaryLine),
-                  a.signedOutAt ? el('span', { class: 'text-[11px] text-muted-foreground' }, `${tr(lang, 'Đăng xuất lúc', 'Signed out at')} ${fmtDateTime(a.signedOutAt)}`) : null),
+                  el('span', { class: 'text-sm text-muted-foreground' }, summaryLine),
+                  a.signedOutAt ? el('span', { class: 'text-sm text-muted-foreground' }, `${tr(lang, 'Đăng xuất lúc', 'Signed out at')} ${fmtDateTime(a.signedOutAt)}`) : null),
                 el('button', {
                   type: 'button',
                   class: C.btn,
@@ -882,8 +946,8 @@ export function createPanelFeature() {
         const lang = L();
         if (!settings.tokenStats) return [muted(tr(lang, 'Thống kê token đang tắt.', 'Token statistics are disabled.'))];
         const ranges = lang === 'en' ? [['today', 'Today'], ['7d', '7 days'], ['all', 'All time']] : RANGES;
-        const picker = el('div', { class: C.segWrap, style: 'width:fit-content;align-self:flex-start', 'data-agy-lite-ranges': true },
-          ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'aria-pressed': v === statsRange ? 'true' : 'false',
+        const picker = el('div', { class: C.segWrap, 'data-slot': 'toggle-group', style: 'width:fit-content;align-self:flex-start', 'data-agy-lite-ranges': true },
+          ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'data-pressed': v === statsRange ? '' : null, 'aria-pressed': v === statsRange ? 'true' : 'false',
             class: v === statsRange ? C.segActive : C.segIdle,
             onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
         const out = [picker];
@@ -956,18 +1020,14 @@ export function createPanelFeature() {
                     type: 'button',
                     'data-agy-lite-color-expand': true,
                     'aria-expanded': String(colorExpanded),
-                    class: `${C.row} text-left cursor-pointer border-none outline-none hover:bg-secondary/40 transition-colors ${colorsOff ? 'opacity-50' : ''}`,
+                    class: `py-2 px-3 flex items-center gap-1 w-full text-sm text-muted-foreground hover:text-foreground transition-colors cursor-pointer outline-none bg-transparent border-none text-left ${colorsOff ? 'opacity-50' : ''}`,
                     onclick: () => { colorExpanded = !colorExpanded; render(); },
                   },
-                  el('div', { class: 'min-w-0 flex-1 flex flex-col gap-0.5' },
-                    el('span', { class: colorsOff ? 'text-muted-foreground' : 'text-foreground' }, tr(lang, 'Màu vòng chỉ báo', 'Indicator ring colors')),
-                    el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Tùy chỉnh màu cho vòng quota 5 giờ, tuần và context.', 'Customize colors for 5h quota, weekly quota, and context rings.'))),
-                  el('div', { class: 'shrink-0 flex items-center gap-2' },
-                    el('div', { class: 'flex items-center gap-1' }, dots),
-                    el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, colorExpanded ? 'Thu gọn' : 'Mở rộng', colorExpanded ? 'Collapse' : 'Expand')),
-                    chevronIcon(colorExpanded)))));
+                  el('span', {}, tr(lang, 'Màu vòng chỉ báo', 'Indicator ring colors')),
+                  chevronIcon(colorExpanded),
+                  el('div', { class: 'ml-auto flex items-center gap-1' }, dots))));
                 if (colorExpanded) {
-                  rows.push(el('div', { 'data-agy-lite-color-drawer': true, class: 'bg-muted/40 pl-3 divide-y divide-border' },
+                  rows.push(el('div', { 'data-agy-lite-color-drawer': true, class: 'divide-y divide-border' },
                     colorItems.map(settingRow)));
                 }
               }
@@ -976,6 +1036,12 @@ export function createPanelFeature() {
             rows.push(settingRow(s));
           }
           return [section(localizeGroup(def[4], lang), rows)];
+        }
+        if (def[4] === 'Agent') {
+          return [
+            section(localizeGroup(def[4], lang), SETTINGS_UI.filter((s) => s.group === def[4]).map(settingRow)),
+            approvalsSection(lang),
+          ];
         }
         if (def[4]) return [section(localizeGroup(def[4], lang), SETTINGS_UI.filter((s) => s.group === def[4]).map(settingRow))];
         return [muted(tr(lang, 'Sẽ có ở bản tiếp theo.', 'Coming in a future update.'))];
@@ -1006,7 +1072,8 @@ export function createPanelFeature() {
               query = '';
               searchEl.value = '';
               if (id === 'stats') loadStats();
-              if (id === 'providers') loadProviders();
+              if (id === 'providers') { loadProviders(); loadApprovals(); }
+              if (id === 'agent') loadApprovals();
               if (id === 'accounts') loadAccounts();
               syncAccountsTimer();
               render();
@@ -1060,6 +1127,7 @@ export function createPanelFeature() {
         onKey = null;
         statsSeq++;
         accSeq++;
+        appSeq++;
         overlay?.remove();
         overlay = null;
         contentEl = null;
@@ -1075,7 +1143,8 @@ export function createPanelFeature() {
             query = '';
             if (searchEl) searchEl.value = '';
             if (page === 'stats') loadStats();
-            if (page === 'providers') loadProviders();
+            if (page === 'providers') { loadProviders(); loadApprovals(); }
+            if (page === 'agent') loadApprovals();
             if (page === 'accounts') loadAccounts();
             syncAccountsTimer();
             render();
@@ -1119,7 +1188,8 @@ export function createPanelFeature() {
         document.addEventListener('keydown', onKey, true);
         document.body.append(overlay);
         if (page === 'stats') loadStats();
-        if (page === 'providers') loadProviders();
+        if (page === 'providers') { loadProviders(); loadApprovals(); }
+        if (page === 'agent') loadApprovals();
         if (page === 'accounts') loadAccounts();
         syncAccountsTimer();
         render();

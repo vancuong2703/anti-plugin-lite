@@ -103,14 +103,49 @@ export function resolveNativeSymbols(scope = globalThis) {
   };
 }
 
+export const NATIVE_SCOPE_KEY = '__agyLiteNativeScope';
+
+const NAME_KEYS = new Set(['resolveName', 'segmentName']);
+const complete = (syms) => Object.entries(syms).every(([k, v]) => NAME_KEYS.has(k) || k === 'fromClosure' || v != null);
+
+// 2.39: app internals live in the main.js IIFE scope; the sidecar exposes a snapshot of it as
+// scope[NATIVE_SCOPE_KEY]. The scan costs ~150 ms and the snapshot never changes -> memoize per object.
+let closureCache = new WeakMap();
+
+function closureSymbols(inner) {
+  let c = closureCache.get(inner);
+  if (!c) {
+    c = resolveNativeSymbols(inner);
+    closureCache.set(inner, c);
+  }
+  return c;
+}
+
+export function resolveMergedSymbols(scope = globalThis) {
+  const g = resolveNativeSymbols(scope);
+  if (complete(g)) return g;
+  let inner = null;
+  try { inner = scope?.[NATIVE_SCOPE_KEY]; } catch { inner = null; }
+  if (!inner || typeof inner !== 'object') return g;
+  const c = closureSymbols(inner);
+  const merged = {};
+  let fromClosure = false;
+  for (const key of Object.keys(g)) {
+    if (NAME_KEYS.has(key)) { merged[key] = g[key]; continue; } // names only make sense for writable globals
+    if (g[key] == null && c[key] != null) { merged[key] = c[key]; fromClosure = true; } else merged[key] = g[key];
+  }
+  merged.fromClosure = fromClosure;
+  return merged;
+}
+
 let cachedScope = null;
 let cachedSymbols = null;
 
 export function getNativeSymbols(scope = globalThis) {
   if (cachedSymbols && cachedScope === scope) return cachedSymbols;
-  const syms = resolveNativeSymbols(scope);
+  const syms = resolveMergedSymbols(scope);
   // Cache only fully-resolved results: symbols in lazily loaded chunks may appear later.
-  if (Object.values(syms).every((v) => v != null)) {
+  if (complete(syms)) {
     cachedScope = scope;
     cachedSymbols = syms;
   } else {
@@ -123,4 +158,5 @@ export function getNativeSymbols(scope = globalThis) {
 export function resetNativeSymbolsCache() {
   cachedScope = null;
   cachedSymbols = null;
+  closureCache = new WeakMap();
 }

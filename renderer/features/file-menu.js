@@ -28,7 +28,8 @@ const CSS = `
 [${MENU_ATTR}], [${SUBMENU_ATTR}] {
   position: fixed;
   z-index: 2147483646;
-  font-size: 13px;
+  font-family: var(--agy-lite-font-family, inherit);
+  font-size: var(--text-compact, 13px);
 }
 [${MENU_ATTR}] [role="separator"], [${SUBMENU_ATTR}] [role="separator"] {
   height: 1px;

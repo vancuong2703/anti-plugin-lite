@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveNativeSymbols, getNativeSymbols, resetNativeSymbolsCache } from '../renderer/core/native-symbols.js';
+import { resolveNativeSymbols, resolveMergedSymbols, getNativeSymbols, resetNativeSymbolsCache, NATIVE_SCOPE_KEY } from '../renderer/core/native-symbols.js';
 import { resolveCapabilities } from '../renderer/core/bindings.js';
 
 function makeFakeScope() {
@@ -78,5 +78,53 @@ test('getNativeSymbols does not cache incomplete results (E1)', () => {
   const second = getNativeSymbols(scope);
   assert.equal(second.LN, lateLN);
   assert.equal(getNativeSymbols(scope), second); // complete -> cached
+  resetNativeSymbolsCache();
+});
+
+test('resolveMergedSymbols falls back to the closure snapshot with null names (2.39)', () => {
+  resetNativeSymbolsCache();
+  const inner = makeFakeScope();
+  const scope = { [NATIVE_SCOPE_KEY]: inner };
+  const s = resolveMergedSymbols(scope);
+  const ref = resolveNativeSymbols(inner);
+  for (const k of Object.keys(ref)) if (k !== 'resolveName' && k !== 'segmentName') assert.equal(s[k], ref[k], k);
+  assert.ok(s.HU && s.I && s.tc && s.Wb && s.IJ && s.LN);
+  assert.equal(s.resolveName, null);
+  assert.equal(s.segmentName, null);
+  assert.equal(s.fromClosure, true);
+  resetNativeSymbolsCache();
+});
+
+test('resolveMergedSymbols keeps the plain global resolution when it is complete (2.38)', () => {
+  resetNativeSymbolsCache();
+  const scope = makeFakeScope();
+  scope[NATIVE_SCOPE_KEY] = makeFakeScope();
+  const s = resolveMergedSymbols(scope);
+  assert.deepEqual(s, resolveNativeSymbols(scope));
+  assert.equal(s.resolveName, 'Y5c');
+  assert.equal(s.segmentName, 'ogd');
+  assert.equal('fromClosure' in s, false);
+  resetNativeSymbolsCache();
+});
+
+test('getNativeSymbols caches the merged result although names are null', () => {
+  resetNativeSymbolsCache();
+  const scope = { [NATIVE_SCOPE_KEY]: makeFakeScope() };
+  const a = getNativeSymbols(scope);
+  assert.equal(a.fromClosure, true);
+  assert.equal(getNativeSymbols(scope), a);
+  resetNativeSymbolsCache();
+});
+
+test('the closure snapshot is scanned once', () => {
+  resetNativeSymbolsCache();
+  let scans = 0;
+  const inner = new Proxy(makeFakeScope(), { ownKeys(t) { scans++; return Reflect.ownKeys(t); } });
+  const scope = { [NATIVE_SCOPE_KEY]: inner };
+  resolveMergedSymbols(scope);
+  const after = scans;
+  assert.ok(after > 0);
+  resolveMergedSymbols(scope);
+  assert.equal(scans, after);
   resetNativeSymbolsCache();
 });

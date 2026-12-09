@@ -463,3 +463,89 @@ test('m3: one unsupported top-layer pseudo-class does not disable the others', (
   assert.deepEqual(f.reports, []);
   assert.equal(f.doc.modalCalls, 2, 'the :modal overlay was still detected');
 });
+
+// ---- Fix round 2 (N1, N2, N4) ----
+
+test('N1: overlay or IO v2 occlusion at pointerdown blocks click even if cleared before click', () => {
+  // Shadow-DOM overlay cleared between pointerdown and click (IO v2 was false at pointerdown, true at click)
+  const f = createFakeCardDom();
+  f.env.IntersectionObserver = FakeIntersectionObserver;
+  mountApprovalCard(spec(), f.env);
+  const obs = FakeIntersectionObserver.last;
+  f.advance(1000);
+  obs.emit(f.button('once'), false);
+  f.button('once').dispatch('pointerdown', { clientX: 10, clientY: 10 });
+  obs.emit(f.button('once'), true);
+  f.click('once', { noDown: true });
+  assert.deepEqual(f.reports, [], 'IO v2 was occluded at pointerdown');
+  // Fresh click while visible succeeds.
+  f.click('once');
+  assert.deepEqual(f.reports, ['once']);
+
+  // Light-DOM overlay removed between pointerdown and click
+  const g = createFakeCardDom();
+  mountApprovalCard(spec(), g.env);
+  g.advance(1000);
+  const overlay = g.doc.createElement('div');
+  overlay.getBoundingClientRect = () => ({ left: 0, right: 100, top: 0, bottom: 100 });
+  g.doc.topLayer.push(overlay);
+  g.button('once').dispatch('pointerdown', { clientX: 10, clientY: 10 });
+  g.doc.topLayer.length = 0; // page hides overlay during press
+  g.click('once', { noDown: true });
+  assert.deepEqual(g.reports, [], 'light-DOM overlay was present at pointerdown');
+
+  // Synchronous hidePopover() in capture pointerdown fires beforetoggle(closed), restarting delay
+  const h = createFakeCardDom();
+  mountApprovalCard(spec(), h.env);
+  h.advance(1000);
+  h.doc.dispatch('beforetoggle', { newState: 'closed', target: h.doc.body });
+  h.click('once');
+  assert.deepEqual(h.reports, [], 'beforetoggle(closed) restarted the 500 ms delay');
+  h.advance(500);
+  h.click('once');
+  assert.deepEqual(h.reports, ['once']);
+
+  // Pointerdown on one button followed by click on another button is rejected
+  const k = createFakeCardDom();
+  mountApprovalCard(spec(), k.env);
+  k.advance(1000);
+  k.button('deny').dispatch('pointerdown', { clientX: 10, clientY: 10 });
+  k.click('once', { noDown: true });
+  assert.deepEqual(k.reports, [], 'pointerdown was on a different button');
+});
+
+test('N2: clicks are ignored while a view-transition is active', () => {
+  const f = createFakeCardDom();
+  mountApprovalCard(spec(), f.env);
+  f.advance(1000);
+  f.doc.activeViewTransition = {};
+  f.click('once');
+  assert.deepEqual(f.reports, [], 'blocked by document.activeViewTransition');
+  f.doc.activeViewTransition = null;
+  f.doc.documentElement.getAnimations = () => [{ effect: { pseudoElement: '::view-transition-old(root)' } }];
+  f.click('once');
+  assert.deepEqual(f.reports, [], 'blocked by ::view-transition animation');
+  f.doc.documentElement.getAnimations = () => [];
+  f.click('once');
+  assert.deepEqual(f.reports, ['once']);
+});
+
+test('N4: inert/popover on host or extreme html zoom fails closed without hanging', () => {
+  const f = createFakeCardDom();
+  mountApprovalCard(spec(), f.env);
+  f.doc.host().setAttribute('inert', '');
+  f.doc.flushMutations();
+  assert.equal(f.doc.host().hasAttribute('inert'), false, 'first tamper strips inert and re-attaches');
+  assert.deepEqual(f.reports, []);
+  f.doc.host().setAttribute('popover', 'manual');
+  f.doc.flushMutations();
+  assert.deepEqual(f.reports, ['deny'], 'second tamper denies cleanly');
+
+  const g = createFakeCardDom();
+  mountApprovalCard(spec(), g.env);
+  g.doc.documentElement.computed = { display: 'block', visibility: 'visible', opacity: '1', zoom: '0.05' };
+  g.tick(); // first check -> re-attach once
+  assert.deepEqual(g.reports, []);
+  g.tick(); // still zoomed -> deny cleanly
+  assert.deepEqual(g.reports, ['deny']);
+});

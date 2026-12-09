@@ -31,7 +31,7 @@ function setup(t, answer) {
 test('N1: raising the ceiling to workspace-write needs a native confirmation and records it', async (t) => {
   const no = setup(t, false);
   await assert.rejects(no.rpc('settings.set', { patch: { externalPermission: 'workspace-write' } }), /CONFIRM_DENIED/);
-  assert.equal(no.settings.get().externalPermission, 'read-only');
+  assert.equal(no.settings.get().externalPermission, 'ask');
   assert.equal(no.prompts.length, 1);
   assert.match(no.prompts[0].message, /ghi và sửa file/);
 
@@ -73,6 +73,14 @@ test('N1: an unconfirmed stored ceiling is downgraded to read-only once and save
   const dir2 = tmp(t);
   fs.writeFileSync(path.join(dir2, 'settings.json'), JSON.stringify({ externalPermission: 'workspace-exec', externalPermissionConfirmedAt: '2026-12-01T10:00:00.000Z' }));
   assert.equal(createSettingsStore(dir2).get().externalPermission, 'workspace-exec');
+
+  // T2: stored 'ask' without a marker stays 'ask' (each action prompts individually), and lowering clears the marker.
+  const dir3 = tmp(t);
+  fs.writeFileSync(path.join(dir3, 'settings.json'), JSON.stringify({ externalPermission: 'ask' }));
+  assert.equal(createSettingsStore(dir3).get().externalPermission, 'ask');
+  const s2 = createSettingsStore(dir2);
+  s2.set({ externalPermission: 'ask' });
+  assert.equal(s2.confirmedAt(), '', 'lowering to ask clears old auto-allow confirmation marker');
 });
 
 test('M3: a corrupt settings.json is kept aside and writes keep a .bak', (t) => {

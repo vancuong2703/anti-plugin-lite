@@ -19,21 +19,24 @@ const POLL_MS = 600;
 
 const KEY_ICON_D = 'M280-400q-33 0-56.5-23.5T200-480q0-33 23.5-56.5T280-560q33 0 56.5 23.5T360-480q0 33-23.5 56.5T280-400Zm0 160q-100 0-170-70T40-480q0-100 70-170t170-70q67 0 121.5 33t86.5 87h352l120 120-180 180-80-60-80 60-85-60h-47q-32 54-86.5 87T280-240Zm0-80q56 0 98.5-34t56.5-86h125l58 41 82-61 71 55 75-75-40-40H435q-14-52-56.5-86T280-640q-66 0-113 47t-47 113q0 66 47 113t113 47Z';
 const CHECK_D = 'M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z';
+const SEARCH_D = 'M781.69-136.92L530.46-388.16q-30,24.77-69,38.77t-80.69,14q-102.46,0-173.54-71.08T136.16-580t71.08-173.54t173.54-71.08t173.54,71.08T625.38-580q0,42.85-14.38,81.85t-38.38,67.85L823.84-179.08l-42.15,42.15ZM380.77-395.38q77.31,0 130.96-53.65T565.39-580T511.73-710.96T380.77-764.62T249.81-710.96T196.15-580t53.65,130.96t130.96,53.65Z';
+const CHAT_D = 'M240-400h480v-80H240v80Zm0-120h480v-80H240v80Zm0-120h480v-80H240v80ZM80-80v-720q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H240L80-80Zm126-240h594v-480H160v525l46-45Zm-46 0v-480 480Z';
 
 const CSS = `
 [${PILL_ATTR}] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 9px;
-  margin-right: 4px;
+  height: 28px;
+  padding: 0 8px;
+  margin-right: 2px;
   border-radius: 9999px;
-  border: 1px solid var(--border, rgba(128,128,128,0.28));
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--muted-foreground, #8a8f98);
-  font-size: 11.5px;
-  font-weight: 500;
+  color: var(--secondary-foreground, var(--foreground, #27272a));
+  font-family: var(--font-sans, var(--agy-lite-font-family, inherit));
+  font-size: var(--text-sm, 12px);
+  font-weight: var(--font-weight-medium, 500);
   cursor: pointer;
   white-space: nowrap;
   max-width: 190px;
@@ -45,14 +48,16 @@ const CSS = `
   color: var(--foreground, inherit);
 }
 [${PILL_ATTR}][data-mode="direct"] {
-  border-color: rgba(34, 197, 94, 0.55);
+  border-color: rgba(34, 197, 94, 0.45);
   background: rgba(34, 197, 94, 0.12);
   color: #22c55e;
+  font-weight: 500;
 }
 [${PILL_ATTR}][data-mode="orchestrator"] {
-  border-color: rgba(59, 130, 246, 0.55);
+  border-color: rgba(59, 130, 246, 0.45);
   background: rgba(59, 130, 246, 0.12);
   color: #3b82f6;
+  font-weight: 500;
 }
 [${PILL_ATTR}] .agy-ext-pill-label {
   overflow: hidden;
@@ -61,40 +66,23 @@ const CSS = `
 [${POPOVER_ATTR}] {
   position: fixed;
   z-index: 2147483645;
-  width: 316px;
+  width: 280px;
   max-width: calc(100vw - 16px);
+  font-family: var(--agy-lite-font-family, inherit);
   font-size: var(--text-compact, 13px);
 }
 [${POPOVER_ATTR}] .agy-ext-modes {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  padding: 2px;
-  border-radius: 9999px;
-  background: var(--secondary);
-  border: 1px solid var(--border);
+  width: 100%;
 }
 [${POPOVER_ATTR}] .agy-ext-mode-btn {
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 9999px;
-  border: none;
-  background: transparent;
   color: var(--muted-foreground);
-  font-size: var(--text-sm, 12px);
-  font-weight: 400;
-  cursor: pointer;
-  text-align: center;
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 [${POPOVER_ATTR}] .agy-ext-mode-btn:hover {
   color: var(--foreground);
 }
 [${POPOVER_ATTR}] .agy-ext-mode-btn[data-active="true"] {
-  background: var(--background);
   color: var(--foreground);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
 }
 [${POPOVER_ATTR}] .agy-ext-models {
   max-height: 220px;
@@ -118,6 +106,7 @@ const CSS = `
   color: var(--foreground);
   box-shadow: 0 18px 48px rgba(0,0,0,0.22);
   overflow: hidden;
+  font-family: var(--agy-lite-font-family, inherit);
   font-size: var(--text-base, 14px);
 }
 [${DRAWER_ATTR}] .agy-dc-hdr {
@@ -209,18 +198,29 @@ const CSS = `
 }
 `;
 
-const POPOVER_CLS = 'agy-overlay surface-glass bg-card text-foreground border border-border shadow-md outline-none no-focus-ring p-2.5 flex flex-col gap-2';
+const POPOVER_CLS = 'agy-overlay surface-glass border rounded-lg bg-card text-foreground shadow-md outline-none no-focus-ring animate-slideIn overflow-hidden p-1 flex flex-col gap-px';
+const MENU_ITEM_CLS = 'agy-overlay-item w-full text-left transition-colors duration-150 select-none rounded-md flex items-center gap-2 px-2 py-1.5 text-compact outline-none no-focus-ring cursor-pointer border-none bg-transparent text-secondary-foreground hover:bg-secondary hover:text-foreground';
 const BTN_CLS = 'agy-button agy-button-sm inline-flex items-center justify-center rounded-full px-3 h-7 text-sm leading-none font-medium whitespace-nowrap shrink-0 bg-secondary text-secondary-foreground hover:bg-secondary/80 hover:text-foreground transition-colors cursor-pointer border-none outline-none no-focus-ring';
 const BTN_PRIMARY_CLS = 'agy-button agy-button-sm inline-flex items-center justify-center rounded-full px-3 h-7 text-sm leading-none font-medium whitespace-nowrap shrink-0 bg-primary text-primary-foreground hover:opacity-90 transition-colors cursor-pointer border-none outline-none no-focus-ring';
 
-function keyIcon(size = 13) {
-  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true' },
+function keyIcon(size = 14) {
+  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', class: 'shrink-0', 'aria-hidden': 'true' },
     svgEl('path', { d: KEY_ICON_D }));
 }
 
-function checkIcon(size = 13) {
-  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', 'aria-hidden': 'true' },
+function checkIcon(size = 18) {
+  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', class: 'shrink-0', 'aria-hidden': 'true' },
     svgEl('path', { d: CHECK_D }));
+}
+
+function searchIcon(size = 14) {
+  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', class: 'absolute left-2 text-muted-foreground pointer-events-none shrink-0', 'aria-hidden': 'true' },
+    svgEl('path', { d: SEARCH_D }));
+}
+
+function chatIcon(size = 15) {
+  return svgEl('svg', { width: size, height: size, viewBox: '0 -960 960 960', fill: 'currentColor', class: 'shrink-0', 'aria-hidden': 'true' },
+    svgEl('path', { d: CHAT_D }));
 }
 
 export function shortModelName(ref) {
@@ -318,6 +318,7 @@ export const externalModelFeature = {
       const ref = settings.externalDefaultModel || '';
       const short = shortModelName(ref);
       pillEl.setAttribute('data-mode', mode);
+      pillEl.setAttribute('title', tr(lang, 'Chọn model API key ngoài (Trực tiếp 0 quota Agy / Subagent)', 'Select external API key model (Direct 0 Agy quota / Subagent)'));
       if (mode === 'direct') {
         labelSpan.textContent = short ? `${tr(lang, 'API trực tiếp', 'Direct API')} · ${short}` : tr(lang, 'API trực tiếp', 'Direct API');
       } else if (mode === 'orchestrator') {
@@ -372,32 +373,47 @@ export const externalModelFeature = {
       const mode = settings.externalMode || 'native';
       const currentRef = settings.externalDefaultModel || '';
 
-      const modesBar = el('div', { class: 'agy-ext-modes' },
+      const modesBar = el('div', {
+        class: 'agy-ext-modes inline-flex items-center rounded-lg border border-border bg-secondary/20 p-0.5 gap-0.5 select-none h-7 w-full',
+        'data-slot': 'toggle-group',
+      },
         [
           ['native', tr(lang, 'Mặc định', 'Default')],
           ['direct', tr(lang, 'Trực tiếp', 'Direct')],
           ['orchestrator', 'Subagent'],
         ].map(([m, label]) => el('button', {
           type: 'button',
-          class: 'agy-ext-mode-btn',
+          class: `agy-ext-mode-btn flex-1 inline-flex items-center justify-center transition-colors outline-none cursor-pointer border-none select-none h-full text-sm px-2 rounded-md whitespace-nowrap ${mode === m ? 'bg-background text-foreground' : 'bg-transparent text-muted-foreground hover:text-foreground'}`,
           'data-agy-lite-ext-mode': m,
           'data-active': String(mode === m),
+          'data-pressed': mode === m ? '' : null,
           onclick: () => patchSetting({ externalMode: m }),
         }, label)));
 
       const modeHint = mode === 'direct'
-        ? tr(lang, 'Kiểu 1: Gửi thẳng tới API key ngoài (0 tốn quota Antigravity).', 'Mode 1: Send directly via external API key (0 Antigravity quota).')
+        ? tr(lang, 'Gửi thẳng API ngoài (0 quota Agy).', 'Send directly via API key (0 Agy quota).')
         : mode === 'orchestrator'
-          ? tr(lang, 'Kiểu 2: Antigravity làm Orchestrator và giao việc cho model API ngoài.', 'Mode 2: Antigravity orchestrates and delegates work to your external API model.')
-          : tr(lang, 'Đang dùng model & quota Antigravity gốc.', 'Using native Antigravity models & quota.');
+          ? tr(lang, 'Antigravity giao việc cho subagent ngoài.', 'Antigravity delegates to external subagents.')
+          : tr(lang, 'Dùng model & quota Antigravity.', 'Using native Antigravity models.');
 
-      const searchInput = el('input', {
-        type: 'text',
-        value: searchQuery,
-        placeholder: tr(lang, 'Tìm model API ngoài…', 'Search external models…'),
-        class: 'agy-field w-full h-8 px-3 rounded-full bg-muted border border-border text-sm text-foreground placeholder:text-muted-foreground outline-none',
-        oninput: (ev) => { searchQuery = ev.target.value ?? ''; renderPopover(); },
-      });
+      const header = el('div', { class: 'px-1.5 pt-1 pb-1 flex flex-col gap-1.5' },
+        el('div', { class: 'text-sm font-medium text-muted-foreground px-0.5' }, tr(lang, 'Model API Key ngoài', 'External API Models')),
+        modesBar,
+        el('div', { class: 'text-sm text-muted-foreground px-0.5 leading-snug' }, modeHint));
+
+      const totalModels = providers.reduce((n, p) => n + (Array.isArray(p.models) ? p.models.length : 0), 0);
+      const searchWrap = totalModels > 4
+        ? el('div', { class: 'px-1 pb-1' },
+            el('div', { class: 'agy-field focus-within-ring relative flex items-center h-7 rounded-full bg-muted border border-border' },
+              searchIcon(14),
+              el('input', {
+                type: 'text',
+                value: searchQuery,
+                placeholder: tr(lang, 'Tìm model…', 'Search models…'),
+                class: 'w-full h-full !pl-7 pr-2.5 bg-transparent outline-none no-focus-ring text-sm text-foreground placeholder:text-muted-foreground',
+                oninput: (ev) => { searchQuery = ev.target.value ?? ''; renderPopover(); },
+              })))
+        : null;
 
       const listBox = el('div', { class: 'agy-ext-models', 'data-native-scrollbar': '' });
       const q = searchQuery.trim().toLowerCase();
@@ -405,15 +421,16 @@ export const externalModelFeature = {
       for (const p of providers) {
         const ms = (p.models || []).filter((m) => !q || m.toLowerCase().includes(q) || p.name.toLowerCase().includes(q));
         if (!ms.length) continue;
-        listBox.append(el('div', { class: 'text-sm font-medium text-muted-foreground px-2 pt-1' }, `${p.name} (${p.protocol})`));
+        listBox.append(el('div', { class: 'text-sm font-medium text-muted-foreground px-2 pt-1 pb-0.5' }, p.name));
         for (const m of ms) {
           count++;
           const ref = `${p.id}::${m}`;
           const selected = ref === currentRef;
           listBox.append(el('button', {
             type: 'button',
-            class: 'agy-overlay-item w-full flex items-center justify-between gap-2 px-2 py-1.5 text-left text-sm cursor-pointer hover:bg-secondary border-none bg-transparent text-foreground transition-colors',
+            class: `agy-overlay-item w-full text-left transition-colors duration-150 select-none rounded-md flex items-center justify-between gap-2 px-2 py-1 text-compact outline-none no-focus-ring cursor-pointer border-none ${selected ? 'bg-secondary text-foreground' : 'bg-transparent text-secondary-foreground hover:bg-secondary hover:text-foreground'}`,
             'data-agy-lite-ext-model': ref,
+            'data-selected': selected ? '' : null,
             onclick: async () => {
               const nextPatch = { externalDefaultModel: ref };
               if (mode === 'native') nextPatch.externalMode = 'direct';
@@ -422,26 +439,27 @@ export const externalModelFeature = {
             },
           },
           el('span', { class: 'truncate' }, m),
-          selected ? checkIcon() : null));
+          selected ? checkIcon(18) : null));
         }
       }
       if (!count) {
-        listBox.append(el('div', { class: 'text-sm text-muted-foreground px-1.5 py-2' },
+        listBox.append(el('div', { class: 'text-sm text-muted-foreground px-2 py-1.5' },
           providers.length
             ? tr(lang, 'Không có model phù hợp.', 'No matching models.')
-            : tr(lang, 'Chưa gắn API key nào. Bấm "Quản lý API Key…" bên dưới.', 'No API keys added yet. Click "Manage API Keys…" below.')));
+            : tr(lang, 'Chưa gắn API key nào.', 'No API keys configured yet.')));
       }
 
-      const footer = el('div', { class: 'flex items-center justify-between gap-2 pt-2 border-t border-border' },
+      const sep = () => el('div', { role: 'separator', class: 'h-px bg-border mx-1 my-1' });
+      const actions = [
         el('button', {
           type: 'button',
-          class: BTN_CLS,
+          class: MENU_ITEM_CLS,
           'data-agy-lite-open-direct-chat': true,
           onclick: () => { closePopover(); openDrawer(); },
-        }, tr(lang, 'Mở Chat trực tiếp', 'Open Direct Chat')),
+        }, chatIcon(15), el('span', { class: 'truncate' }, tr(lang, 'Mở Chat trực tiếp', 'Open Direct Chat'))),
         el('button', {
           type: 'button',
-          class: BTN_CLS,
+          class: MENU_ITEM_CLS,
           'data-agy-lite-manage-providers': true,
           onclick: () => {
             closePopover();
@@ -450,15 +468,16 @@ export const externalModelFeature = {
               if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:open-panel', { detail: { page: 'providers' } }));
             } catch { /* ignore */ }
           },
-        }, tr(lang, 'Quản lý API Key…', 'Manage API Keys…')));
+        }, keyIcon(15), el('span', { class: 'truncate' }, tr(lang, 'Quản lý API Key…', 'Manage API Keys…'))),
+      ];
 
       popoverEl.append(
-        el('div', { class: 'text-sm font-medium text-foreground px-0.5' }, tr(lang, 'Model API Key ngoài', 'External API Models')),
-        modesBar,
-        el('div', { class: 'text-sm text-muted-foreground px-0.5' }, modeHint),
-        searchInput,
+        header,
+        sep(),
+        ...(searchWrap ? [searchWrap] : []),
         listBox,
-        footer,
+        sep(),
+        ...actions,
       );
     }
 
@@ -469,9 +488,11 @@ export const externalModelFeature = {
       const rect = pillEl.getBoundingClientRect?.() ?? { left: 20, top: 400, bottom: 426 };
       const vw = globalThis.innerWidth || 1280;
       const vh = globalThis.innerHeight || 800;
-      const left = Math.max(8, Math.min(rect.left, vw - 318));
-      const top = rect.top > 360 ? Math.max(8, rect.top - 340) : Math.min(vh - 350, rect.bottom + 6);
-      pop.setAttribute('style', `left:${left}px;top:${top}px;`);
+      const left = Math.max(8, Math.min(Math.round(rect.left), vw - 288));
+      const pos = rect.top > 240
+        ? `left:${left}px;bottom:${Math.max(8, Math.round(vh - rect.top + 6))}px;`
+        : `left:${left}px;top:${Math.max(8, Math.round(rect.bottom + 6))}px;`;
+      pop.setAttribute('style', pos);
       document.body.append(pop);
       popoverEl = pop;
       renderPopover();
@@ -521,7 +542,7 @@ export const externalModelFeature = {
           prompt: text,
           cwd,
           conversationId: cid || undefined,
-          permission: settings.externalPermission || 'workspace-write',
+          permission: settings.externalPermission || 'ask',
           mode: useAgentTools ? 'agent' : 'chat',
           waitMs: 0,
         });
@@ -582,7 +603,7 @@ export const externalModelFeature = {
           'data-agy-lite-dc-tools-toggle': true,
           onclick: () => { useAgentTools = !useAgentTools; renderDrawer(); },
         }, useAgentTools
-          ? `${tr(lang, 'Công cụ: Bật', 'Tools: On')} (${settings.externalPermission || 'workspace-write'})`
+          ? `${tr(lang, 'Công cụ: Bật', 'Tools: On')} (${settings.externalPermission || 'ask'})`
           : tr(lang, 'Chế độ: Chat thuần', 'Mode: Chat only')),
         cwdInput);
 

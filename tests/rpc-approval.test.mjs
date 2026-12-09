@@ -47,7 +47,7 @@ const ONCE_DENY = ['once', 'deny'];
 test('permission raise asks the broker with once/deny; once allows, deny refuses', async (t) => {
   const no = setup(t, { answer: 'deny' });
   await assert.rejects(no.rpc('settings.set', { patch: { externalPermission: 'workspace-exec' } }), /CONFIRM_DENIED/);
-  assert.equal(no.settings.get().externalPermission, 'read-only');
+  assert.equal(no.settings.get().externalPermission, 'ask');
   assert.equal(no.requests.length, 1);
   const r = no.requests[0];
   assert.equal(r.kind, 'permission');
@@ -220,4 +220,37 @@ test('without an injected broker, rpc builds one from deps.showInApp and deps.co
   assert.equal(natives.length, 1);
   assert.equal(natives[0].kind, 'permission');
   assert.match(natives[0].message, /chạy lệnh/);
+});
+
+test('T2: switching between read-only and ask never prompts; approvals.list/revoke work and approvals.grant does not exist', async (t) => {
+  const s = setup(t, { answer: 'deny' });
+  await s.rpc('settings.set', { patch: { externalPermission: 'read-only' } });
+  await s.rpc('settings.set', { patch: { externalPermission: 'ask' } });
+  assert.equal(s.settings.get().externalPermission, 'ask');
+  assert.equal(s.requests.length, 0, 'switching read-only <-> ask does not prompt');
+
+  const ws = tmp(t, 'agy-rpca-ws-');
+  const { createApprovalsStore } = await import('../lib/approvals-store.mjs');
+  const store = createApprovalsStore(path.join(s.dir, 'data'));
+  store.grant(ws, 'write');
+  store.grant(ws, 'exec');
+
+  const listed = await s.rpc('approvals.list', {});
+  assert.equal(listed.grants.length, 2);
+
+  // Page cannot grant via RPC
+  await assert.rejects(s.rpc('approvals.grant', { workspaceRoot: ws, action: 'write' }), /UNKNOWN_METHOD/);
+
+  // Revoke validates params and removes only the targeted action
+  await assert.rejects(s.rpc('approvals.revoke', { workspaceRoot: '', action: 'write' }), /INVALID_PARAMS/);
+  await assert.rejects(s.rpc('approvals.revoke', { workspaceRoot: ws, action: 'bogus' }), /INVALID_PARAMS/);
+  const rev = await s.rpc('approvals.revoke', { workspaceRoot: ws, action: 'write' });
+  assert.equal(rev.ok, true);
+  assert.equal(rev.removed, true);
+  assert.equal(rev.grants.length, 1);
+  assert.equal(rev.grants[0].action, 'exec');
+
+  // approvals.list/revoke still work when Agy Lite master toggle is off
+  await s.rpc('settings.set', { patch: { enabled: false } });
+  assert.equal((await s.rpc('approvals.list', {})).grants.length, 1);
 });

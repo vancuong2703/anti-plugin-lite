@@ -195,6 +195,9 @@ test('externalModelFeature mounts pill before anchor, switches modes, intercepts
     assert.match(popEn.textContent, /Open Direct Chat/);
     assert.match(popEn.textContent, /Manage API Keys/);
     assert.equal(/Quản lý|ngoài/.test(popEn.textContent), false);
+    assert.equal(popEn.querySelector('input'), null, 'no dead search box when 0 models exist');
+    assert.ok(popEn.querySelector('[data-agy-lite-open-direct-chat]').className.includes('agy-overlay-item'));
+    assert.ok(popEn.querySelector('[data-agy-lite-manage-providers]').className.includes('agy-overlay-item'));
     unEn();
   } finally {
     globalThis.document = prevDoc;

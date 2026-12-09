@@ -1,5 +1,7 @@
 // Adapted from agy-powertools (MIT, (c) WhiteBr1ck) – lib/native-ui.js (sidebar running group)
 import { el, svgEl, injectStyle } from '../core/dom.js';
+import { getLang, tr } from '../core/i18n.js';
+import { syncTypography } from '../core/typography.js';
 import { currentConversationId } from '../core/conversation.js';
 import { navigateToConversation } from '../core/navigate.js';
 import { classifyStatus, isExcludedSummary } from '../core/status.js';
@@ -21,6 +23,7 @@ const CSS = `
   padding: 6px 8px 4px;
   border-bottom: 1px solid var(--border, rgba(128,128,128,0.16));
   margin-bottom: 4px;
+  font-family: var(--agy-lite-sb-row-font, var(--agy-lite-font-family, inherit));
 }
 [${GROUP_ATTR}][hidden] { display: none; }
 [${GROUP_ATTR}] .agy-rg-hdr {
@@ -31,17 +34,21 @@ const CSS = `
   padding: 2px 6px;
   border: 0;
   background: transparent;
-  color: var(--muted-foreground, #8a8f98);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  color: var(--agy-lite-sb-hdr-color, var(--muted-foreground, #8a8f98));
+  opacity: var(--agy-lite-sb-hdr-opacity, 0.55);
+  font-family: var(--agy-lite-sb-hdr-font, inherit);
+  font-size: var(--agy-lite-sb-hdr-size, var(--text-sm, 12px));
+  font-weight: var(--agy-lite-sb-hdr-weight, 500);
+  line-height: var(--agy-lite-sb-hdr-lh, 16px);
+  letter-spacing: var(--agy-lite-sb-hdr-ls, -0.015em);
   cursor: pointer;
   border-radius: 6px;
   text-align: left;
+  transition: background-color 140ms ease, opacity 140ms ease;
 }
 [${GROUP_ATTR}] .agy-rg-hdr:hover {
-  background: var(--secondary, rgba(128,128,128,0.12));
-  color: var(--foreground, inherit);
+  background: var(--sidebar-muted, var(--secondary, rgba(128,128,128,0.12)));
+  opacity: 0.9;
 }
 [${GROUP_ATTR}] .agy-rg-chev {
   transition: transform 140ms ease;
@@ -53,7 +60,6 @@ const CSS = `
 [${GROUP_ATTR}] .agy-rg-count {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
-  opacity: 0.85;
 }
 [${GROUP_ATTR}] .agy-rg-list {
   display: flex;
@@ -66,18 +72,24 @@ const CSS = `
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 5px 8px;
+  padding: var(--agy-lite-sb-row-pad, 5px 8px 6px 10px);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--agy-lite-sb-row-radius, 8px);
   background: transparent;
-  color: var(--foreground, inherit);
-  font-size: 12.5px;
+  color: var(--agy-lite-sb-row-color, var(--secondary-foreground, var(--foreground, inherit)));
+  font-family: var(--agy-lite-sb-row-font, inherit);
+  font-size: var(--agy-lite-sb-row-size, var(--text-base, 14px));
+  font-weight: var(--agy-lite-sb-row-weight, 400);
+  line-height: var(--agy-lite-sb-row-lh, 20px);
+  letter-spacing: var(--agy-lite-sb-row-ls, normal);
   cursor: pointer;
   text-align: left;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 [${GROUP_ATTR}] .agy-rg-row:hover,
 [${GROUP_ATTR}] .agy-rg-row[data-current="true"] {
-  background: var(--secondary, rgba(128,128,128,0.14));
+  background: var(--sidebar-muted, var(--secondary, rgba(128,128,128,0.14)));
+  color: var(--foreground, inherit);
 }
 [${GROUP_ATTR}] .agy-rg-dot {
   width: 7px;
@@ -103,7 +115,9 @@ const CSS = `
   flex-shrink: 0;
 }
 [${GROUP_ATTR}] .agy-rg-badge {
-  font-size: 10.5px;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
   line-height: 1.2;
   padding: 1px 5px;
   border-radius: 9999px;
@@ -249,9 +263,11 @@ export function collectRunningItems(state, currentCid = null) {
 export const runningGroupFeature = {
   id: 'running-group',
   settingKey: 'runningGroup',
+  liveSettingKeys: ['language'],
   requires: ['store'],
   mount(ctx) {
     const removeStyle = injectStyle('running-group', CSS);
+    let settings = ctx.settings ?? {};
     let collapsed = false;
     let scheduled = false;
     let disposed = false;
@@ -259,10 +275,12 @@ export const runningGroupFeature = {
     let lastRenderAt = -Infinity;
     let throttleTimer = null;
 
+    const L = () => getLang(settings);
     const chevron = svgEl('svg', {
       width: 13, height: 13, viewBox: '0 -960 960 960', fill: 'currentColor',
       class: 'agy-rg-chev', 'aria-hidden': 'true',
     }, svgEl('path', { d: CHEVRON_PATH }));
+    const hdrLabelEl = el('span', {}, tr(L(), 'Đang chạy', 'Running'));
     const countEl = el('span', { class: 'agy-rg-count' }, '0');
     const hdrBtn = el('button', {
       type: 'button',
@@ -273,15 +291,28 @@ export const runningGroupFeature = {
         rootEl.setAttribute('data-collapsed', String(collapsed));
         hdrBtn.setAttribute('aria-expanded', String(!collapsed));
       },
-    }, chevron, 'Đang chạy', countEl);
+    }, chevron, hdrLabelEl, countEl);
 
     const listEl = el('div', { class: 'agy-rg-list', role: 'list' });
     const rootEl = el('section', {
       [GROUP_ATTR]: '',
       'data-collapsed': 'false',
-      'aria-label': 'Hội thoại đang chạy',
+      'aria-label': tr(L(), 'Hội thoại đang chạy', 'Running conversations'),
       hidden: true,
     }, hdrBtn, listEl);
+
+    function updateLabels() {
+      const lang = L();
+      hdrLabelEl.textContent = tr(lang, 'Đang chạy', 'Running');
+      rootEl.setAttribute('aria-label', tr(lang, 'Hội thoại đang chạy', 'Running conversations'));
+    }
+
+    ctx.onSettings?.((next) => {
+      settings = next ?? {};
+      updateLabels();
+      lastSig = null;
+      render();
+    });
 
     function ensureMounted() {
       const nav = document.querySelector(NAV_SEL);
@@ -289,12 +320,14 @@ export const runningGroupFeature = {
       if (rootEl.parentNode !== nav.parentNode || nav.nextSibling !== rootEl) {
         nav.parentNode.insertBefore(rootEl, nav.nextSibling);
       }
+      syncTypography(document, rootEl);
       return true;
     }
 
     function render() {
       if (disposed) return;
       ensureMounted();
+      const lang = L();
       let state = null;
       try { state = ctx.caps.store?.getState?.(); } catch { state = null; }
       const cid = currentConversationId();
@@ -309,7 +342,7 @@ export const runningGroupFeature = {
       }
       rootEl.removeAttribute('hidden');
 
-      const sig = items.map((i) => `${i.id}|${i.status}|${i.activeSubagents}|${i.title}|${i.isCurrent ? 1 : 0}`).join('|');
+      const sig = `${lang}|` + items.map((i) => `${i.id}|${i.status}|${i.activeSubagents}|${i.title}|${i.isCurrent ? 1 : 0}`).join('|');
       if (sig === lastSig) return;
       lastSig = sig;
 
@@ -339,9 +372,9 @@ export const runningGroupFeature = {
         row.setAttribute('title', item.title);
         const badges = el('span', { class: 'agy-rg-badges' });
         if (item.status === 'waiting') {
-          badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'waiting' }, 'Chờ duyệt'));
+          badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'waiting' }, tr(lang, 'Chờ duyệt', 'Waiting')));
         } else if (item.status === 'stopping') {
-          badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'stopping' }, 'Đang dừng'));
+          badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'stopping' }, tr(lang, 'Đang dừng', 'Stopping')));
         }
         if (item.activeSubagents > 0) {
           badges.append(el('span', { class: 'agy-rg-badge', 'data-kind': 'subagents' }, `${item.activeSubagents} subagent`));
