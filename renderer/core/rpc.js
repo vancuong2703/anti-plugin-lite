@@ -1,10 +1,19 @@
 // RPC client renderer -> sidecar. Replies arrive via globalThis.__agyLiteReceive(id, jsonString).
+
+// RPCs that may wait for the user's approval (in-app card or native dialog, up to 120 s in the
+// sidecar) get a longer default timeout, so a slow but valid answer is not reported as TIMEOUT
+// while the sidecar applies it anyway (I2). Every caller of these methods inherits it; an explicit
+// opts.timeoutMs still wins.
+export const APPROVAL_RPC_TIMEOUT_MS = 130000;
+export const APPROVAL_METHODS = new Set(['settings.set', 'providers.upsert', 'file.openWith', 'file.reveal', 'file.attach', 'external.run']);
+
 export function createRpcClient({ host, timeoutMs = 15000 } = {}) {
   const pending = new Map();
   let nextId = 1;
 
   function call(method, params, opts) {
-    const limit = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : timeoutMs;
+    const fallback = APPROVAL_METHODS.has(method) ? Math.max(timeoutMs, APPROVAL_RPC_TIMEOUT_MS) : timeoutMs;
+    const limit = Number.isFinite(opts?.timeoutMs) && opts.timeoutMs > 0 ? opts.timeoutMs : fallback;
     return new Promise((resolve, reject) => {
       const send = host ?? globalThis.__agyLiteHost;
       if (typeof send !== 'function') return reject(new Error('NO_HOST'));
