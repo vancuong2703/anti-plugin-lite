@@ -97,7 +97,7 @@ test('N1: write_file/edit_file refuse git/editor/package-manager config paths (P
   const writes = [
     ['write_file', { path: '.git/config', content: '[core]\n\tfsmonitor = calc' }],
     ['write_file', { path: '.git/hooks/pre-commit', content: 'calc' }],
-    ['write_file', { path: '.GIT./hooks/post-checkout', content: 'calc' }],
+    ['write_file', { path: '.Git/hooks/post-checkout', content: 'calc' }],
     ['write_file', { path: '.vscode/tasks.json', content: '{}' }],
     ['write_file', { path: 'sub/.idea/workspace.xml', content: 'x' }],
     ['write_file', { path: '.husky/pre-push', content: 'x' }],
@@ -127,5 +127,17 @@ test('N1: write_file/edit_file refuse git/editor/package-manager config paths (P
   assert.equal(isProtectedWritePath('C:/w/src/a.js'), false);
   assert.equal(isProtectedWritePath('C:/w/.github/workflows/x.yml'), false);
   assert.equal(isProtectedWritePath('C:/w/.git'), true);
+  assert.equal(isProtectedWritePath('C:/w/.GIT. /config'), true);
   await runner.flush();
+});
+
+test('N-m9: device names and trailing dots/spaces are refused in tool paths', async (t) => {
+  const { resolveInsideCwd } = await import('../lib/external-runner.mjs');
+  const ws = tmp(t, 'agy-r1-ws-');
+  for (const bad of ['NUL', 'con.txt', 'sub/AUX', 'COM1', 'lpt9.log', 'sub./x', 'dir /a.txt', 'a.txt.']) {
+    assert.throws(() => resolveInsideCwd(ws, bad), /không hợp lệ/, bad);
+  }
+  for (const ok of ['console.log', 'null.js', 'src/a.txt', './b.md', 'sub/../c.txt', 'com.example/x']) {
+    assert.ok(resolveInsideCwd(ws, ok), ok);
+  }
 });
