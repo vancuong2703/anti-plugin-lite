@@ -36,7 +36,11 @@ Thiết kế ở `docs/superpowers/specs/2026-12-09-inapp-approval-design.md`, �
 - **Đã thử trên app 2.39:** isolated world có origin `https://127.0.0.1:<port>`, biến toàn cục tách khỏi trang, IntersectionObserver v2 có hỗ trợ và báo nút ở top layer là `isVisible=true`.
 
 ### Việc tiếp theo
-1. Đọc `.superpowers/approval/t1-r1-rereview.md`. Sửa mọi lỗi Critical và Important trong đó, có test kèm.
+1. Đọc `.superpowers/approval/t1-r1-rereview.md`. Bản review lại đã xong: C1, C2, C3, I2 và I3 đã sửa; I1 mới sửa một phần. Việc còn phải làm, có test kèm:
+   - **N1 (Important):** việc kiểm tra lớp phủ và IntersectionObserver v2 hiện chỉ chạy lúc `click`. Một lớp phủ gỡ đi đúng lúc `pointerdown` sẽ lọt qua. Phải kiểm tra cả ở `pointerdown` và chỉ nhận `click` khi `pointerdown` trước đó cũng hợp lệ và trúng cùng một nút.
+   - **N2 (chưa kiểm chứng):** cây pseudo của view-transition có thể được vẽ đè lên thẻ. Cần thử trên app thật. Nếu đúng, hãy từ chối cú bấm khi `document.activeViewTransition` (hoặc tương đương) đang chạy.
+   - Thời gian chờ trong hàng đợi có thể vượt timeout 130 s của renderer. Cần giới hạn thời gian chờ, hoặc tính cả nó vào timeout.
+   - Trang có thể dùng `zoom` hoặc `inert` để thẻ không bấm được (DoS). Mức nhẹ: chỉ cần thẻ tự từ chối và không treo.
 2. **T2: mục 5–6 của thiết kế.**
    - `externalPermission` có thêm giá trị `'ask'`, làm mặc định. Chuyển sang `ask` không cần hỏi. Nâng lên `workspace-write` hoặc `workspace-exec` vẫn phải hỏi.
    - Trong `lib/external-runner.mjs`, ở mức `ask`, mỗi lần gọi `write_file`, `edit_file`, `run_command` phải gọi broker với `kind: 'action:<workspaceRoot>:<write|exec>'` và `choices ['once','always','deny']`. `detail` là đường dẫn tương đối kèm kích thước thay đổi, hoặc lệnh kèm cwd, đã cắt ngắn và làm sạch.
