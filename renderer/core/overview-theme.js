@@ -41,7 +41,13 @@ export function findOverviewLayout(doc = globalThis.document) {
     const p = doc?.querySelector?.(PANEL);
     return p && p !== fallbackRow ? p : null;
   })();
-  const roots = collectContainers(panel || host, 3);
+  const hostIsViewport = Boolean(
+    host?.querySelector?.('[data-testid="conversation-view"], [data-testid="overview-panel-host-gutter"], [data-testid="overview-panel-settled-sentinel"]')
+  );
+  if (hostIsViewport && !panel && !fallbackRow) {
+    return { host: null, before: null, header: null, row: null };
+  }
+  const roots = collectContainers(panel || (hostIsViewport ? null : host), 3);
   for (const candidate of roots) {
     const sub = nativeSection(candidate, SECTION_NAME, ':scope > [data-testid*="subagent"][data-testid$="-section"]');
     const background = nativeSection(candidate, BACKGROUND_NAME, ':scope > [data-testid*="background"][data-testid$="-section"]');
@@ -56,7 +62,11 @@ export function findOverviewLayout(doc = globalThis.document) {
   if (divideParent && /\bdivide-y\b/.test(String(divideParent.className || ''))) {
     return { host:divideParent, before:null, header:null, row:fallbackRow };
   }
-  return { host:fallbackRow?.parentNode || panel || host || null, before:null, header:null, row:fallbackRow };
+  const panelDivide = panel?.querySelector?.('.divide-y');
+  if (panelDivide) {
+    return { host:panelDivide, before:null, header:null, row:fallbackRow };
+  }
+  return { host:fallbackRow?.parentNode || panel || (hostIsViewport ? null : host) || null, before:null, header:null, row:fallbackRow };
 }
 
 export function applyOverviewTheme(target, { header, row }, readStyle = globalThis.getComputedStyle) {

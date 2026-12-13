@@ -66,3 +66,16 @@ test('Overview discovers nested overview-panel divide-y sections and samples hea
   assert.equal(values.get('--agy-ov-header-opacity'), '0.5');
   assert.equal(values.get('--agy-ov-header-pad'), '4px 6px 4px 8px');
 });
+
+test('Overview returns null host when overview-panel-host is main chat viewport and panel is closed', () => {
+  const convView = { getAttribute: attr => attr === 'data-testid' ? 'conversation-view' : null };
+  const host = {
+    children: [convView],
+    querySelector: sel => sel.includes('conversation-view') ? convView : null,
+  };
+  const doc = {
+    querySelector: sel => sel === '[data-testid="overview-panel-host"]' ? host : null,
+  };
+  const layout = findOverviewLayout(doc);
+  assert.deepEqual(layout, { host: null, before: null, header: null, row: null });
+});

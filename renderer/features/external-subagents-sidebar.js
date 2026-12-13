@@ -819,14 +819,17 @@ export const externalSubagentsSidebarFeature = {
           if (destroyed || rendering) return;
           dotHistory.render();
           if (!sessions.length || settings.externalModels === false) return;
-          if (!sidebarEl?.isConnected && findRightSidebarContainer(document)) {
+          const nextHost = findRightSidebarContainer(document);
+          const hostChanged = sidebarEl ? sidebarEl.parentNode !== nextHost : Boolean(nextHost);
+          if (hostChanged) {
             if (obsTimer) return;
             obsTimer = setTimeout(() => {
               obsTimer = null;
-              if (!destroyed && !rendering && settings.externalModels !== false && !sidebarEl?.isConnected && findRightSidebarContainer(document)) {
-                render();
+              if (!destroyed && !rendering && settings.externalModels !== false) {
+                const curHost = findRightSidebarContainer(document);
+                if (sidebarEl ? sidebarEl.parentNode !== curHost : Boolean(curHost)) render();
               }
-            }, 250);
+            }, 120);
             obsTimer?.unref?.();
           }
         })
