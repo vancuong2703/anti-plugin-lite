@@ -130,7 +130,13 @@ test('composer-bar mount: attaches next to trigger, renders context/cacheHit/spe
 
     sessionFn({ context: { usedPercent: 50 }, latestTps: 10, totals: { input: 1000, cacheRead: 3000 } });
     assert.deepEqual(root.children.map((c) => c.attrs['data-agy-lite-item']), ['context', 'cacheHit', 'speed']);
+    const context = root.children[0];
+    assert.equal(context.tag, 'button');
+    assert.equal(context.attrs.type, 'button');
+    assert.equal(context.attrs['aria-expanded'], 'false');
+    assert.equal(context.attrs['aria-label'], 'Ngữ cảnh 50%');
     const ringSvg = root.children[0].children[0];
+    assert.equal(ringSvg.attrs['aria-hidden'], 'true');
     assert.equal(ringSvg.attrs.viewBox, '0 0 32 32');
     assert.equal(ringSvg.attrs['shape-rendering'], 'geometricPrecision');
     assert.equal(ringSvg.children[0].attrs['stroke-width'], '3');
@@ -141,6 +147,12 @@ test('composer-bar mount: attaches next to trigger, renders context/cacheHit/spe
     assert.equal(root.children[1].textContent, '75% cache');
     assert.equal(root.children[2].children.length, 1);
     assert.equal(root.children[2].textContent, '10 tok/s');
+
+    context.setAttribute('aria-expanded', 'true');
+    sessionFn({ context: { usedPercent: 51 }, totals: {} });
+    assert.deepEqual(root.children, [context]);
+    assert.equal(root.children[0].attrs['aria-expanded'], 'true');
+    assert.equal(context.attrs['aria-label'], 'Ngữ cảnh 51%');
 
     // React re-rendered the composer: a new parent, root detached.
     root.remove();
@@ -153,10 +165,11 @@ test('composer-bar mount: attaches next to trigger, renders context/cacheHit/spe
     assert.equal(root.parentNode, null);
 
     // cacheHitBadge: false hides cacheHit pill
-    const un2 = composerBarFeature.mount({ ticker, session, settings: { cacheHitBadge: false } });
+    const un2 = composerBarFeature.mount({ ticker, session, settings: { cacheHitBadge: false, language: 'en' } });
     sessionFn({ context: { usedPercent: 40 }, latestTps: 20, totals: { input: 100, cacheRead: 900 } });
     const root2 = p2.children[1];
     assert.deepEqual(root2.children.map((c) => c.attrs['data-agy-lite-item']), ['context', 'speed']);
+    assert.equal(root2.children[0].attrs['aria-label'], 'Context 40%');
     un2();
   } finally {
     globalThis.document = saved;
@@ -256,9 +269,9 @@ test('fmtCountdown, fmtPollInterval, quotaGroupsModel, and buildCss contextColor
   assert.equal(groups[1].active, false);
 
   const defCss = buildCss();
-  assert.match(defCss, /font-family:var\(--font-sans,/);
+  assert.match(defCss, /font-family:var\(--agy-lite-font-family,var\(--font-sans,/);
   assert.match(defCss, /font-size:var\(--text-sm,12px\)/);
-  assert.match(defCss, /font-weight:var\(--font-weight-medium,500\)/);
+  assert.match(defCss, /font-weight:var\(--font-weight-normal,400\)/);
   assert.match(defCss, /font-variant-numeric:tabular-nums/);
   assert.match(defCss, /color:var\(--secondary-foreground,/);
   assert.match(defCss, /\.agy-lite-track\{stroke:var\(--muted-foreground,currentColor\);opacity:\.4\}/);

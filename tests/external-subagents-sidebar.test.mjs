@@ -124,16 +124,15 @@ test('drawer positions left of Overview and clamps to the viewport; steps defaul
     root.all().find((n) => n.getAttribute('data-agy-lite-ext-row') === session.sessionId).listeners.get('click')();
     assert.equal(drawer().style.right, '332px');
     assert.equal(toggle().getAttribute('aria-expanded'), 'true');
-    assert.match(drawer().querySelector('.agy-es-dmetrics').textContent, /in 453\.6Kcache 359\.9K \(79%\)out 3\.6K30\.8 tok\/s117\.3s31 steps/);
+    assert.match(drawer().querySelector('.agy-es-dmetrics').textContent, /Input453\.6Kcache 359\.9K \(79%\)Output3\.6KSpeed30\.8 tok\/sDuration117\.3s31 steps/);
     assert.equal(drawer().querySelector('.agy-es-cwd').getAttribute('title'), '/workspace');
     assert.equal(drawer().querySelector('.agy-es-files').children.length, 9);
     assert.match(drawer().querySelector('.agy-es-files').textContent, /\+2$/);
     const selectedRow = root.all().find((n) => n.getAttribute('data-agy-lite-ext-row') === session.sessionId);
-    const stop = selectedRow.all().find((n) => n.getAttribute('data-agy-lite-ext-cancel') !== null);
-    for (const key of ['Enter', ' ']) {
-      selectedRow.listeners.get('keydown')({ key, target: stop, currentTarget: selectedRow, preventDefault() { assert.fail('Stop keyboard event must not be swallowed'); } });
-      assert.ok(drawer(), 'Stop keyboard event must not toggle drawer');
-    }
+    const stop = selectedRow.parentNode.all().find((n) => n.getAttribute('data-agy-lite-ext-cancel') !== null);
+    assert.equal(selectedRow.tag, 'button');
+    assert.equal(stop.parentNode, selectedRow.parentNode, 'Stop is a sibling, not a nested control');
+    assert.equal(selectedRow.listeners.has('keydown'), false, 'Use native button keyboard behavior');
     drawer().querySelector('.agy-es-dscroll').scrollTop = 80;
     drawer().querySelector('.agy-es-dtext').scrollTop = 40;
     toggle().listeners.get('click')();
@@ -247,10 +246,10 @@ test('externalSubagentsSidebarFeature mounts in right sidebar, opens inspector d
     const sidebar = root.all().find((n) => n.getAttribute('data-agy-lite-ext-sidebar') !== null);
     assert.ok(sidebar, 'should mount inside right sidebar overview panel');
     assert.match(sidebar.textContent, /Subagent ngoài/);
-    assert.match(sidebar.textContent, /1 chạy/);
+    assert.match(sidebar.textContent, /Subagent ngoài1/);
     assert.match(sidebar.textContent, /Task 4 Implementer/);
-    assert.match(sidebar.textContent, /cache 80%/);
-    assert.match(sidebar.textContent, /27\.1 tok\/s/);
+    assert.doesNotMatch(sidebar.textContent, /cache 80%/);
+    assert.doesNotMatch(sidebar.textContent, /27\.1 tok\/s/);
 
     // Click row to open inspector drawer
     const row = sidebar.all().find((n) => n.getAttribute('data-agy-lite-ext-row') === 'ext_live1');
@@ -294,7 +293,7 @@ test('externalSubagentsSidebarFeature mounts in right sidebar, opens inspector d
   }
 });
 
-test('MutationObserver does not loop when right sidebar is collapsed and worker is running, and keyboard Enter/Escape work', async () => {
+test('MutationObserver does not loop when collapsed and native button/Escape behavior works', async () => {
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
   const prevObs = globalThis.MutationObserver;
@@ -357,7 +356,8 @@ test('MutationObserver does not loop when right sidebar is collapsed and worker 
     await new Promise((r) => setTimeout(r, 20));
     const row = fakeOpen.root.all().find((n) => n.getAttribute('data-agy-lite-ext-row') === 'ext_loop1');
     assert.ok(row);
-    row.listeners.get('keydown')?.({ key: 'Enter', preventDefault() {} });
+    assert.equal(row.tag, 'button');
+    row.listeners.get('click')?.();
     assert.ok(fakeOpen.body.all().find((n) => n.getAttribute('data-agy-lite-ext-drawer') === 'ext_loop1'));
     fakeOpen.docListeners.get('keydown')?.({ key: 'Escape' });
     assert.equal(fakeOpen.body.all().find((n) => n.getAttribute('data-agy-lite-ext-drawer') === 'ext_loop1'), undefined);
@@ -466,19 +466,19 @@ test('externalSubagentsSidebarFeature works with real runtime ctx.rpc.call (with
     assert.ok(sidebar, 'should mount inside overview panel via ctx.rpc.call');
     assert.match(sidebar.textContent, /External Subagents/);
     assert.match(sidebar.textContent, /Audit Worker/);
-    assert.match(sidebar.textContent, /cache 80%/);
-    assert.match(sidebar.textContent, /31\.2 tok\/s/);
+    assert.doesNotMatch(sidebar.textContent, /cache 80%/);
+    assert.doesNotMatch(sidebar.textContent, /31\.2 tok\/s/);
 
     const row = sidebar.all().find((n) => n.getAttribute('data-agy-lite-ext-row') === 'ext_real_1');
     row.listeners.get('click')?.();
     const drawer = body.all().find((n) => n.getAttribute('data-agy-lite-ext-drawer') === 'ext_real_1');
     assert.ok(drawer);
-    assert.match(drawer.textContent, /in 20\.0K/);
-    assert.match(drawer.textContent, /out 1\.5K/);
+    assert.match(drawer.textContent, /Input20\.0K/);
+    assert.match(drawer.textContent, /Output1\.5K/);
     const grid = drawer.querySelector('.agy-es-dmetrics');
     assert.equal(grid.children.length, 4);
-    assert.match(grid.children[0].textContent, /in 20\.0Kcache 16\.0K \(80%\)/);
-    assert.match(grid.children[1].textContent, /out 1\.5K/);
+    assert.match(grid.children[0].textContent, /Input20\.0Kcache 16\.0K \(80%\)/);
+    assert.match(grid.children[1].textContent, /Output1\.5K/);
     assert.match(grid.children[2].textContent, /31\.2 tok\/s/);
     assert.match(grid.children[3].textContent, /12\.0s1 steps/);
     const output = drawer.querySelector('.agy-es-output');
@@ -524,13 +524,13 @@ test('Dot Git shows localized, read-only local history separate from external AP
     });
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(calls.find(([method]) => method === 'dotGit.jobs'), ['dotGit.jobs', {}]);
-    assert.match(history().textContent, /Dot GitLocal history · all conversations/);
+    assert.match(history().textContent, /Dot Git5Local history · all conversations/);
     for (const label of ['Pending', 'Done', 'Blocked', 'Stale', 'Submission unconfirmed', 'PR #42']) {
       assert.ok(history().textContent.includes(label));
     }
     assert.match(history().textContent, /<a href=/);
     assert.doesNotMatch(history().textContent, /not-an-action|untrusted|Worker/);
-    assert.ok(!history().all().some((n) => ['a', 'button', 'script'].includes(n.tag)));
+    assert.ok(!history().all().some((n) => ['a', 'script'].includes(n.tag)));
     const external = root.all().find((n) => n.getAttribute('data-agy-lite-ext-sidebar') !== null);
     assert.match(external.textContent, /Worker/);
     assert.doesNotMatch(external.textContent, /Dot Git|PR #42/);
@@ -569,7 +569,7 @@ test('Dot Git Phase 2 modes, references, findings and Draft PRs are localized pl
       assert.ok(history().textContent.includes(label), label);
     }
     assert.doesNotMatch(history().textContent, /anti-plugin-lite|hidden-ref|do not render|javascript:/);
-    assert.ok(!history().all().some((n) => ['a', 'button', 'script', 'b'].includes(n.tag)));
+    assert.ok(!history().querySelector('.agy-dot-jobs').all().some((n) => ['a', 'button', 'script', 'b'].includes(n.tag)));
     update({ language: 'vi' });
     for (const label of ['Rà code', 'Triển khai', 'Hỏi đáp', 'Bảo mật', 'Kiểm thử', '2 phát hiện']) assert.ok(history().textContent.includes(label));
   } finally { unmount?.(); globalThis.document = prev; }
