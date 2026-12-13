@@ -567,3 +567,30 @@ test('providers.test and providers.models gate customHeaders/serviceTier by exte
   assert.equal(seen.at(-1).options.allowCustomHeaders, false);
   assert.equal(seen.at(-1).options.stream, false);
 });
+
+test('Dot Git status and local history respect both switches and accept no arguments', async () => {
+  const dir = mkTmp(path.join(os.tmpdir(), 'agy-dot-rpc-'));
+  const settings = createSettingsStore(dir);
+  let checks = 0;
+  let reads = 0;
+  const job = { jobId: 'aa6d4ad0-f25e-44ce-830a-8f0b40de08d1', status: 'pending' };
+  const rpc = createRpc({ settings, dataDir: dir, appData: dir, deps: {
+    dotGitStatus: async () => {
+      ++checks;
+      return { provider: 'dot-git-mcp', enabled: true, status: 'ready' };
+    },
+    dotGitJobs: { list() { ++reads; return [job]; } },
+  }});
+  assert.equal((await rpc('dotGit.status')).status, 'disabled');
+  assert.deepEqual(await rpc('dotGit.jobs'), { jobs: [] });
+  assert.equal(checks + reads, 0);
+  settings.set({ dotGitEnabled: true });
+  assert.equal((await rpc('dotGit.status')).status, 'ready');
+  assert.deepEqual(await rpc('dotGit.jobs'), { jobs: [job] });
+  await assert.rejects(rpc('dotGit.status', { pr: 2 }), /INVALID_PARAMS/);
+  await assert.rejects(rpc('dotGit.jobs', { path: '/tmp' }), /INVALID_PARAMS/);
+  settings.set({ enabled: false });
+  assert.equal((await rpc('dotGit.status')).status, 'disabled');
+  assert.deepEqual(await rpc('dotGit.jobs'), { jobs: [] });
+  assert.deepEqual([checks, reads], [1, 1]);
+});

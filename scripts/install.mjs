@@ -12,7 +12,7 @@ const FILES = [
   'plugin.json', 'LICENSE', 'NOTICE', 'mcp_config.json', 'hooks.json',
   'scripts/external-agent-mcp.mjs', 'scripts/fast-tools-mcp.mjs', 'scripts/session-start-hook.mjs',
   'scripts/dot-git-mcp.mjs', 'scripts/dot-review-mcp.mjs',
-  'skills/external-subagent/SKILL.md',
+  'skills/external-subagent/SKILL.md', 'skills/dot-git-subagent/SKILL.md',
   'sidecars/host/main.mjs', 'sidecars/host/sidecar.json', 'dist/renderer.js',
 ];
 
