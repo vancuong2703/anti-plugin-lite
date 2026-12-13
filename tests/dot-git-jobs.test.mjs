@@ -76,3 +76,25 @@ test('can recover after a dead writer without stealing a live writer lock', asyn
   assert.deepEqual(JSON.parse(fs.readFileSync(lock,'utf8')),{pid:deadPid});
   assert.ok(!fs.existsSync(lock+'.1'));
 });
+
+test('handles concurrent writes alongside rapid reads cleanly without leftover scratch files', async t => {
+  const { dataDir, file, store } = fixture(t);
+  const reader = createDotGitJobsStore(dataDir);
+  let stop = false;
+  const readLoop = (async () => {
+    while (!stop) {
+      assert.ok(Array.isArray(reader.list()));
+      await new Promise(r => setImmediate(r));
+    }
+  })();
+  try {
+    await Promise.all(Array.from({ length: 6 }, (_, i) => store.put(record(i + 1))));
+  } finally {
+    stop = true;
+    await readLoop;
+  }
+  const saved = store.list();
+  assert.equal(saved.length, 6);
+  assert.deepEqual(saved.map(x => x.jobId), [jobId(6), jobId(5), jobId(4), jobId(3), jobId(2), jobId(1)]);
+  assert.deepEqual(fs.readdirSync(dataDir), [path.basename(file)]);
+});
