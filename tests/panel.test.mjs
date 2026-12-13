@@ -1103,6 +1103,96 @@ test('Dot Git checks only on request; localized status is safe, and late checks 
   } finally { m.un(); m.restore(); }
 });
 
+test('Dot Git implementation and allowlist controls validate, save, disable, and preserve dirty drafts', async () => {
+  const env = setup();
+  assert.deepEqual(createPanelFeature().liveSettingKeys, ['dotGitEnabled', 'dotGitAllowImplement', 'dotGitAllowedRepos']);
+  const calls = [];
+  const defaultRepo = 'vancuong2703/anti-plugin-lite';
+  let settings = { enabled: true, dotGitEnabled: false, dotGitAllowImplement: false, dotGitAllowedRepos: defaultRepo, language: 'en' };
+  let update;
+  let failSave = false;
+  let release;
+  const m = mountPanel(env, { settings, onSettings: (fn) => { update = fn; }, rpc: { call: async (method, params) => {
+    if (method === 'settings.set') {
+      calls.push(params.patch);
+      if (failSave) throw Error('save failed');
+      if ('dotGitAllowedRepos' in params.patch && release === null) await new Promise((resolve) => { release = resolve; });
+      return (settings = { ...settings, ...params.patch });
+    }
+    return { providers: [], presets: [] };
+  } } });
+  try {
+    find(env.body, '[data-agy-lite-entry]').click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'providers').click(); await tick();
+    const control = (key) => find(panel, `[data-agy-lite-setting="${key}"]`);
+    const repos = () => find(panel, '[data-agy-lite-dot-git-repos]');
+    const save = () => find(panel, '[data-agy-lite-dot-git-repos-save]');
+    const msg = () => find(panel, '[data-agy-lite-dot-git-repos-msg]').textContent;
+    const input = (value) => { repos().value = value; repos().listeners.input[0]({ target: repos() }); };
+    for (const node of [control('dotGitAllowImplement'), repos(), save()]) assert.ok('disabled' in node.attrs);
+    save().click(); control('dotGitAllowImplement').click(); await tick();
+    assert.equal(calls.length, 0);
+    assert.equal(repos().value, defaultRepo);
+    control('dotGitEnabled').click(); await tick();
+    control('dotGitAllowImplement').click(); await tick();
+    assert.equal(control('dotGitAllowImplement').attrs['aria-checked'], 'true');
+    assert.deepEqual(calls[1], { dotGitAllowImplement: true });
+    const count = calls.length;
+    for (const invalid of ['other/repo', 'vancuong2703/dot-gpt-mailbox', 'bad format', 'x'.repeat(1501),
+      Array.from({ length: 21 }, (_, i) => `vancuong2703/repo-${i}`).join(',')]) {
+      input(invalid); save().click(); await tick();
+      assert.match(msg(), /Invalid repositories/);
+      assert.equal(calls.length, count);
+      assert.equal(repos().value, invalid);
+    }
+    input('  vancuong2703/one,\nvancuong2703/two  ');
+    release = null;
+    save().click();
+    for (const node of [control('dotGitAllowImplement'), repos(), save()]) assert.ok('disabled' in node.attrs);
+    save().click();
+    assert.equal(calls.length, count + 1);
+    release(); await tick();
+    assert.equal(settings.dotGitAllowedRepos, 'vancuong2703/one,\nvancuong2703/two');
+    assert.equal(msg(), 'Saved.');
+    settings = { ...settings, dotGitAllowedRepos: 'vancuong2703/external' }; update(settings);
+    assert.equal(repos().value, 'vancuong2703/external');
+    input('vancuong2703/unsaved');
+    settings = { ...settings, dotGitAllowedRepos: 'vancuong2703/changed' }; update(settings);
+    assert.equal(repos().value, 'vancuong2703/unsaved');
+    failSave = true; save().click(); await tick();
+    assert.equal(msg(), '');
+    assert.equal(repos().value, 'vancuong2703/unsaved');
+    assert.match(panel.textContent, /save failed/);
+    failSave = false;
+    input('   '); save().click(); await tick();
+    assert.equal(settings.dotGitAllowedRepos, defaultRepo);
+    assert.equal(repos().value, defaultRepo);
+    settings = { ...settings, language: 'vi', dotGitAllowImplement: false }; update(settings);
+    input('not-a-repo'); save().click(); await tick();
+    assert.match(msg(), /Repo không hợp lệ/);
+    input(defaultRepo); save().click(); await tick();
+    assert.equal(msg(), 'Đã lưu.');
+    settings = { ...settings, enabled: false }; update(settings);
+    for (const node of [control('dotGitAllowImplement'), repos(), save()]) assert.ok('disabled' in node.attrs);
+  } finally { m.un(); m.restore(); }
+});
+
+test('Dot Git allowlist search summary opens Configure and clears the search', async () => {
+  const env = setup();
+  const m = mountPanel(env, { settings: { enabled: true, dotGitEnabled: true, language: 'en', dotGitAllowedRepos: 'vancuong2703/one,vancuong2703/two' } });
+  try {
+    find(env.body, '[data-agy-lite-entry]').click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    const search = find(panel, '[data-agy-lite-search]');
+    search.value = 'Allowlisted'; search.listeners.input[0]({ target: search });
+    assert.equal(find(panel, '[data-agy-lite-setting="dotGitAllowedRepos"]').textContent, '2 repositories');
+    walk(panel).find((n) => n.tag === 'button' && n.textContent === 'Configure…').click(); await tick();
+    assert.ok(find(panel, '[data-agy-lite-dot-git-repos]'));
+    assert.equal(search.value, '');
+  } finally { m.un(); m.restore(); }
+});
+
 test('Dot Git handles a disabled sidecar and unavailable mailbox in Vietnamese', async () => {
   const env = setup();
   const replies = [{ enabled: false, status: 'disabled' }, { enabled: true, status: 'unavailable' }];

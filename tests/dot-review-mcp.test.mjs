@@ -2,6 +2,111 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBridge, createHandler, DotGitSubmitUnknownError, encodeComment, parseResult } from '../scripts/dot-review-mcp.mjs';
 
+import { REQ_V3, RES_V2, ALL_MODES, refValid, hasSecret, sanitizeTask, sanitizePaths, MAILBOX } from '../scripts/dot-review-mcp.mjs';
+
+test('Phase 2 guards task secrets, refs and relative paths', () => {
+  assert.equal(ALL_MODES.length, 7);
+  assert.equal(sanitizeTask(' \x00Inspect\ncode '), 'Inspect\ncode');
+  for (const secret of ['-----BEGIN RSA PRIVATE KEY-----', 'ghp_abc', 'github_pat_abc', 'sk-abc', 'xoxb-abc', 'Bearer abcdef', 'Basic abcdef', 'password=abc', 'api_key: abc', 'access-token=abc']) {
+    assert.equal(hasSecret(secret), true);
+    assert.throws(() => sanitizeTask(secret), /secret/);
+  }
+  for (const bad of [null, '', ' ', 'x'.repeat(1501)]) assert.throws(() => sanitizeTask(bad));
+  assert.equal(refValid('feature/a-1.0'), true);
+  for (const ref of ['', '../bad', 'a..b', '/main', 'main/', 'a//b', 'a b', 'a'.repeat(121)]) assert.equal(refValid(ref), false);
+  assert.deepEqual(sanitizePaths(['lib/a.mjs','tests\\a.mjs']), ['lib/a.mjs','tests\\a.mjs']);
+  for (const paths of [[], null, Array(13).fill('ok'), ['../x'], ['a/../b'], ['a\\..\\b'], ['/x'], ['\\x'], ['C:x'], ['https://x'], ['x\n'], ['x'.repeat(201)]]) assert.throws(() => sanitizePaths(paths));
+});
+
+test('v2 result findings and Draft PR are strictly validated; v1 remains exact', () => {
+  const finding = { severity:'warning', file:'lib/a.mjs', line:1, message:'Review this' };
+  const draft = { repo, number:9, branch:'dot/fix', head_sha:sha, draft:true };
+  const value = { ...output, findings:[finding], pr:draft, actions:[{ type:'offer_test', preset:'npm-test' }] };
+  const parse = x => parseResult({ ...result(), body:encodeComment(RES_V2, x) }, job, actors);
+  const parsed = parse(value);
+  assert.deepEqual(parsed.findings, [finding]);
+  assert.deepEqual(parsed.resultPr, { repo, number:9, branch:'dot/fix', headSha:sha, draft:true, url:'https://github.com/' + repo + '/pull/9' });
+  assert.equal(parsed.actions[0].requiresConfirmation, true);
+  assert.equal(parseResult(result(value), job, actors), null);
+  for (const bad of [
+    { ...value, extra:true }, { ...value, findings:null }, { ...value, findings:Array(26).fill(finding) },
+    ...[{ file:'../x' }, { severity:'critical' }, { line:0 }, { line:1000001 }, { message:'' }, { message:'x'.repeat(401) }, { extra:true }].map(x => ({ ...value, findings:[{ ...finding, ...x }] })),
+    ...[{ repo:MAILBOX }, { repo:'foreign/repo' }, { repo:repo + ',other' }, { number:0 }, { branch:'MAIN' }, { branch:'master' }, { draft:false }, { head_sha:'HEAD' }, { url:'https://evil.invalid' }].map(x => ({ ...value, pr:{ ...draft, ...x } })),
+  ]) assert.equal(parse(bad), null);
+  assert.equal(parseResult({ ...result(), body:encodeComment(RES_V2, { ...value, summary:'x'.repeat(14000) }) }, job, actors), null);
+  assert.deepEqual(parse({ ...output, findings:[] }).findings, []);
+});
+
+function phase2Bridge(options = {}) {
+  const actor = { login:owner, id:187089000 };
+  const calls = [];
+  const target = options.target || repo;
+  const privateRepo = { full_name:MAILBOX, private:true };
+  const api = async a => {
+    calls.push(a);
+    if (a[0] === '/repos/' + MAILBOX + '/pulls/1') return { ...pr, number:1, user:actor, head:{ sha, repo:privateRepo, ref:'mailbox/inbox' }, base:{ repo:privateRepo, ref:'main' } };
+    if (a[0] === '/user') return actor;
+    if (a[0] === '--method') return { id:44, user:actor };
+    if (options.sourceResponse) return options.sourceResponse(a);
+    if (a[0] === '/repos/' + target) return { owner:actor, default_branch:'main' };
+    if (a[0].includes('/commits/')) return { sha };
+    if (a[0].endsWith('/pulls/7')) return { ...pr, number:7, user:actor, head:{ sha, repo:{ full_name:target } }, base:{ repo:{ full_name:target } } };
+    throw Error('Unexpected API');
+  };
+  return { calls, bridge:createBridge({ api, repository:MAILBOX, allowedPr:1, mailboxReviews:true, makeId:()=>id, allowedRepos:[target], ...options }) };
+}
+
+test('v3 resolves default branches, refs and PRs, pins SHA and emits read-only/draft delivery', async () => {
+  for (const mode of ['code-review','security','ask','implement','ui','tests']) {
+    const target = owner + '/Other';
+    const f = phase2Bridge({ target, allowImplement:true, allowedRepos:[target.toUpperCase(), target] });
+    const args = { pr:1, mode, sourceRepo:target.toLowerCase(), task:'Inspect this', paths:['lib/a.mjs'],
+      ...(['ui','tests'].includes(mode) ? { sourcePr:7 } : {}) };
+    const answer = await f.bridge('dot_submit', args);
+    const body = f.calls.at(-1).at(-1).slice(5);
+    assert.ok(body.startsWith(REQ_V3));
+    const payload = JSON.parse(body.split('\n')[2]);
+    assert.equal(payload.source_repo, target);
+    assert.equal(payload.source_head_sha, sha);
+    assert.equal(payload.allow_main_push, false);
+    assert.equal(payload.delivery, mode === 'implement' ? 'draft_pr' : 'read_only');
+    assert.equal(answer.sourceRepo, target);
+    assert.equal(answer.sourceHeadSha, sha);
+    assert.equal(answer.sourcePr ?? answer.sourceRef, ['ui','tests'].includes(mode) ? 7 : 'main');
+  }
+  const f = phase2Bridge();
+  const r = await f.bridge('dot_submit', { pr:1, mode:'security', sourceRef:'feature/a', sourceHeadSha:sha });
+  assert.equal(r.sourceRef, 'feature/a');
+  assert.ok(f.calls.some(a => a[0].endsWith('/commits/feature%2Fa')));
+});
+
+test('v3 rejects invalid sources, secrets and implement without consent before POST', async () => {
+  for (const args of [
+    { mode:'implement', task:'Fix' }, { mode:'ask' }, { mode:'ask', task:'secret=abc' },
+    { mode:'security', sourceRepo:'foreign/repo' }, { mode:'security', sourceRepo:MAILBOX },
+    { mode:'ui', task:'Inspect' }, { mode:'security', sourcePr:7, sourceRef:'main' },
+    { mode:'security', sourcePr:0 }, { mode:'security', sourceRef:'../main' },
+    { mode:'security', sourceHeadSha:'HEAD' }, { mode:'security', paths:['../bad'] },
+    { mode:'security', command:'exec' }, { mode:'ui', sourceRepo:12 },
+  ]) {
+    const f = phase2Bridge();
+    await assert.rejects(f.bridge('dot_submit', { pr:1, ...args }));
+    assert.equal(f.calls.length, 0);
+  }
+  for (const response of [
+    () => ({ owner:{ login:'foreign', id:187089000 }, default_branch:'main' }),
+    () => ({ owner:{ login:owner, id:1 }, default_branch:'main' }),
+    a => a[0].includes('/commits/') ? { sha:'HEAD' } : { owner:{ login:owner, id:187089000 }, default_branch:'main' },
+  ]) {
+    const f = phase2Bridge({ sourceResponse:response });
+    await assert.rejects(f.bridge('dot_submit', { pr:1, mode:'security' }));
+    assert.ok(f.calls.every(a => a[0] !== '--method'));
+  }
+  const f = phase2Bridge();
+  await assert.rejects(f.bridge('dot_submit', { pr:1, mode:'security', sourceHeadSha:'c'.repeat(40) }), /match/);
+  assert.ok(f.calls.every(a => a[0] !== '--method'));
+});
+
 const owner = 'vancuong2703';
 const repo = owner+'/anti-plugin-lite';
 const sha = 'a'.repeat(40);

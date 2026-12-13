@@ -5,6 +5,21 @@ import { DEFAULTS } from '../lib/settings.mjs';
 import { FEATURES } from '../renderer/features/index.js';
 import { EXPECTED_MOUNTED } from '../scripts/verify.mjs';
 
+test('Dot Git Phase 2 settings have localized metadata and explicit dependencies', () => {
+  const index = SETTINGS_UI.findIndex((e) => e.key === 'dotGitEnabled');
+  const entries = SETTINGS_UI.slice(index + 1, index + 3);
+  assert.deepEqual(entries.map((e) => [e.key, e.kind]), [
+    ['dotGitAllowImplement', 'toggle'], ['dotGitAllowedRepos', 'repo-list'],
+  ]);
+  for (const entry of entries) {
+    assert.equal(entry.group, 'Nhà cung cấp API');
+    assert.equal(entry.dependsOn, 'dotGitEnabled');
+    for (const field of ['label', 'labelEn', 'description', 'descriptionEn']) assert.ok(entry[field]?.trim());
+  }
+  assert.match(entries[0].descriptionEn, /new branch.*Draft PR.*never push directly to main/);
+  assert.match(entries[1].descriptionEn, /owner\/repo.*comma-separated.*vancuong2703\/anti-plugin-lite/);
+});
+
 test('SETTINGS_UI: every entry key exists in DEFAULTS and is not "enabled"', () => {
   for (const e of SETTINGS_UI) {
     assert.ok(Object.hasOwn(DEFAULTS, e.key), e.key);

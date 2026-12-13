@@ -4,17 +4,53 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { attachStdioTransport } from '../lib/mcp-stdio.mjs';
+import { DOT_GIT_OWNER, DEFAULT_DOT_GIT_REPO, DOT_GIT_MAILBOX_REPO, isValidDotGitAllowedRepos } from '../lib/settings.mjs';
 
 const execFileAsync = promisify(execFile);
-export const REPO = 'vancuong2703/anti-plugin-lite';
-export const OWNER = 'vancuong2703';
-export const MAILBOX = OWNER + '/dot-gpt-mailbox';
+export const REPO = DEFAULT_DOT_GIT_REPO;
+export const OWNER = DOT_GIT_OWNER;
+export const MAILBOX = DOT_GIT_MAILBOX_REPO;
 const OWNER_ID = 187089000;
 const REQ = 'agy-dot-request/v1';
 const REVIEW_REQ = 'agy-dot-request/v2';
 const RES = 'agy-dot-result/v1';
 const MODES = ['summary', 'ui', 'tests'];
-const PRESETS = new Map([['bridge-unit', 'Node: Dot bridge unit tests']]);
+export const REQ_V3 = 'agy-dot-request/v3';
+export const RES_V2 = 'agy-dot-result/v2';
+export const ALL_MODES = ['summary', 'ui', 'tests', 'code-review', 'security', 'ask', 'implement'];
+const PRESETS = new Map([['bridge-unit', 'Node: Dot bridge unit tests'], ['npm-test', 'Node: Full Agy Lite test suite']]);
+export const refValid = ref => typeof ref === 'string' && ref.length >= 1 && ref.length <= 120 &&
+  /^[A-Za-z0-9._/-]+$/.test(ref) && !ref.includes('..') && !ref.startsWith('/') && !ref.endsWith('/') && !ref.includes('//');
+export function hasSecret(text) {
+  return typeof text === 'string' && /-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|xox[baprs]-[A-Za-z0-9-]+)|\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+|\b(?:password|passwd|secret|api[-_ ]?key|(?:access[-_ ]?)?token)\s*[:=]\s*\S+/i.test(text);
+}
+export function sanitizeTask(task) {
+  if (typeof task !== 'string') throw Error('Invalid Dot Git task.');
+  const clean = task.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
+  if (!clean || clean.length > 1500) throw Error('Dot Git task must contain 1 to 1500 characters.');
+  if (hasSecret(clean)) throw Error('Dot Git task contains a possible secret. Remove it before submitting.');
+  return clean;
+}
+export const relativePathValid = value => typeof value === 'string' && value.length >= 1 && value.length <= 200 &&
+  !/[\x00-\x1f\x7f]/.test(value) && !value.split(/[\\/]/).includes('..') &&
+  !/^[\\/]|^[A-Za-z]:/.test(value) && !value.includes('://');
+export function sanitizePaths(paths) {
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 12 || !paths.every(relativePathValid)) throw Error('Invalid Dot Git relative paths.');
+  return [...paths];
+}
+export function findingValid(x) {
+  return (exact(x, ['severity','file','message']) || exact(x, ['severity','file','line','message'])) &&
+    ['blocker','warning','info'].includes(x.severity) && relativePathValid(x.file) && !x.file.includes('..') &&
+    (!Object.hasOwn(x, 'line') || (Number.isSafeInteger(x.line) && x.line >= 1 && x.line <= 1000000)) &&
+    typeof x.message === 'string' && !!x.message.trim() && x.message.length <= 400;
+}
+export function normalizeResultPr(pr) {
+  if (!exact(pr, ['repo','number','branch','head_sha','draft']) || !pr.repo || !isValidDotGitAllowedRepos(pr.repo) ||
+      pr.repo.split(/[\r\n,]/).length !== 1 || pr.repo.trim() !== pr.repo || !prValid(pr.number) || !refValid(pr.branch) ||
+      ['main','master'].includes(pr.branch.toLowerCase()) || !shaValid(pr.head_sha) || pr.draft !== true) return null;
+  return { repo:pr.repo, number:pr.number, branch:pr.branch, headSha:pr.head_sha, draft:true,
+    url:'https://github.com/' + pr.repo + '/pull/' + pr.number };
+}
 export const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 export const exact = (x, keys) => isObject(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
 export const SHA_PATTERN = '^[0-9a-f]{40}$';
@@ -50,12 +86,15 @@ export function encodeComment(marker, value) {
 }
 
 export function parseResult(comment, job, actors) {
-  if (!actors.has(comment?.user?.login) || typeof comment.body !== 'string' || comment.body.length > 6500) return null;
-  const prefix = RES + '\n```json\n';
+  if (!actors.has(comment?.user?.login) || typeof comment.body !== 'string') return null;
+  const v2 = comment.body.startsWith(RES_V2 + '\n```json\n');
+  if (comment.body.length > (v2 ? 14000 : 6500)) return null;
+  const prefix = (v2 ? RES_V2 : RES) + '\n```json\n';
   if (!comment.body.startsWith(prefix) || !comment.body.endsWith('\n```')) return null;
   let x;
   try { x = JSON.parse(comment.body.slice(prefix.length, -4)); } catch { return null; }
-  if (!exact(x, ['job_id','head_sha','status','summary','actions']) || x.job_id !== job.jobId || x.head_sha !== job.headSha ||
+  const required = ['job_id','head_sha','status','summary','actions'];
+  if (!(v2 ? isObject(x) && required.every(k => Object.hasOwn(x, k)) && Object.keys(x).every(k => [...required,'findings','pr'].includes(k)) : exact(x, required)) || x.job_id !== job.jobId || x.head_sha !== job.headSha ||
       !['done','blocked'].includes(x.status) || typeof x.summary !== 'string' || !x.summary.trim() || x.summary.length > 4000 ||
       !Array.isArray(x.actions) || x.actions.length > 4) return null;
   const actions = [];
@@ -68,7 +107,16 @@ export function parseResult(comment, job, actors) {
       return null; // Never pass through model-authored tool names, paths, args or URLs.
     }
   }
-  return { status:x.status, summary:x.summary, actions };
+  let findings, resultPr;
+  if (v2 && Object.hasOwn(x, 'findings')) {
+    if (!Array.isArray(x.findings) || x.findings.length > 25 || !x.findings.every(findingValid)) return null;
+    findings = x.findings;
+  }
+  if (v2 && Object.hasOwn(x, 'pr')) {
+    resultPr = normalizeResultPr(x.pr);
+    if (!resultPr) return null;
+  }
+  return { status:x.status, summary:x.summary, actions, ...(findings ? { findings } : {}), ...(resultPr ? { resultPr } : {}) };
 }
 
 export class DotGitSubmitUnknownError extends Error {
@@ -79,12 +127,20 @@ export class DotGitSubmitUnknownError extends Error {
 }
 
 export function createBridge({ api = github, repository = process.env.AGY_DOT_REVIEW_REPO || REPO, allowedPr = Number(process.env.AGY_DOT_REVIEW_PR),
-  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false, onSubmitting } = {}) {
+  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false, onSubmitting,
+  allowedRepos = [REPO], allowImplement = false } = {}) {
   if (repository !== REPO && repository !== MAILBOX) throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
   if (mailboxReviews && (repository !== MAILBOX || allowedPr !== 1 || resultActor !== OWNER)) throw Error('Dot Git reviews require the approved mailbox PR #1.');
   if (!prValid(allowedPr) || !loginValid(resultActor)) throw Error('Configure AGY_DOT_REVIEW_PR with the permitted draft PR number and verify AGY_DOT_RESULT_ACTOR.');
   const actors = new Set([resultActor]);
   const endpoint = '/repos/' + repository;
+  const allowedRepoMap = new Map();
+  for (const repo of Array.isArray(allowedRepos) ? allowedRepos : []) {
+    if (typeof repo === 'string' && repo.trim() === repo && repo.includes('/') && !/[\r\n,]/.test(repo) && isValidDotGitAllowedRepos(repo)) {
+      allowedRepoMap.set(repo.toLowerCase(), OWNER + '/' + repo.split('/')[1]);
+    }
+  }
+  const allowedList = [...allowedRepoMap.values()];
 
   async function checkedPr(pr) {
     if (!prValid(pr) || pr !== allowedPr) throw Error('Only the configured PR is allowed.');
@@ -107,10 +163,10 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     if (me?.login !== OWNER || (mailboxReviews && me?.id !== OWNER_ID)) throw Error('The active GitHub CLI login is not the configured owner.');
   }
 
-  async function checkedReviewSource(sourcePr, sourceHeadSha) {
-    const p = await api(['/repos/' + REPO + '/pulls/' + sourcePr]);
+  async function checkedReviewSource(sourcePr, sourceHeadSha, targetRepo = REPO) {
+    const p = await api(['/repos/' + targetRepo + '/pulls/' + sourcePr]);
     if (p?.number !== sourcePr || p.state !== 'open' || p.user?.login !== OWNER || p.user?.id !== OWNER_ID ||
-        p.head?.repo?.full_name !== REPO || p.base?.repo?.full_name !== REPO || !shaValid(p.head.sha) ||
+        p.head?.repo?.full_name !== targetRepo || p.base?.repo?.full_name !== targetRepo || !shaValid(p.head.sha) ||
         (sourceHeadSha !== undefined && p.head.sha !== sourceHeadSha)) {
       throw Error('Source must be an open PR from the configured owner in Agy Lite with the exact current head SHA and no forks.');
     }
@@ -124,7 +180,61 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
       return { status:'ready', pr:allowedPr };
     }
     if (name === 'dot_submit') {
+      const v3 = isObject(a) && (['code-review','security','ask','implement'].includes(a.mode) ||
+        (['ui','tests'].includes(a.mode) && (['sourceRef','task','paths'].some(k => Object.hasOwn(a, k)) ||
+          (Object.hasOwn(a, 'sourceRepo') && (typeof a.sourceRepo !== 'string' || a.sourceRepo.toLowerCase() !== REPO.toLowerCase())))));
+      if (v3) {
+        const keys = ['pr','mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths'];
+        if (!ALL_MODES.includes(a.mode) || !Object.keys(a).every(k => keys.includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
+        if (a.mode === 'implement' && !allowImplement) throw Error('Dot Git implement requires explicit Draft PR opt-in.');
+        if (Object.hasOwn(a, 'sourcePr') && Object.hasOwn(a, 'sourceRef')) throw Error('Use sourcePr or sourceRef, not both.');
+        if (Object.hasOwn(a, 'sourceRepo') && typeof a.sourceRepo !== 'string') throw Error('Invalid source repository.');
+        const targetRepo = allowedRepoMap.get((a.sourceRepo || allowedList[0] || REPO).toLowerCase());
+        if (!targetRepo) throw Error('Source repository is not allowed.');
+        if (Object.hasOwn(a, 'sourcePr') && !prValid(a.sourcePr)) throw Error('Invalid source PR.');
+        if (Object.hasOwn(a, 'sourceRef') && !refValid(a.sourceRef)) throw Error('Invalid source ref.');
+        if (Object.hasOwn(a, 'sourceHeadSha') && !shaValid(a.sourceHeadSha)) throw Error('Invalid source head SHA.');
+        const cleanTask = Object.hasOwn(a, 'task') ? sanitizeTask(a.task) : undefined;
+        const cleanPaths = Object.hasOwn(a, 'paths') ? sanitizePaths(a.paths) : undefined;
+        if (['ask','implement'].includes(a.mode) && !cleanTask) throw Error('This mode requires a task.');
+        if (['ui','tests'].includes(a.mode) && a.sourcePr === undefined && a.sourceRef === undefined) throw Error('ui/tests require sourcePr or sourceRef.');
+        const p = await checkedPr(a.pr);
+        await checkedLogin();
+        let resolvedRef = a.sourceRef, resolvedSha;
+        if (a.sourcePr !== undefined) resolvedSha = await checkedReviewSource(a.sourcePr, a.sourceHeadSha, targetRepo);
+        else {
+          const repo = await api(['/repos/' + targetRepo]);
+          if (repo?.owner?.login !== OWNER || repo.owner.id !== OWNER_ID) throw Error('Source repository owner does not match.');
+          resolvedRef ??= repo.default_branch;
+          if (!refValid(resolvedRef)) throw Error('Invalid source default branch.');
+          const commit = await api(['/repos/' + targetRepo + '/commits/' + encodeURIComponent(resolvedRef)]);
+          if (!shaValid(commit?.sha) || (a.sourceHeadSha !== undefined && commit.sha !== a.sourceHeadSha)) throw Error('Source head SHA does not match.');
+          resolvedSha = commit.sha;
+        }
+        const jobId = makeId();
+        if (!idValid(jobId)) throw Error('Invalid generated job ID.');
+        const delivery = a.mode === 'implement' ? 'draft_pr' : 'read_only';
+        const request = { job_id:jobId, head_sha:p.head.sha, mode:a.mode, source_repo:targetRepo,
+          ...(a.sourcePr !== undefined ? { source_pr:a.sourcePr } : { source_ref:resolvedRef }),
+          source_head_sha:resolvedSha, ...(cleanTask ? { task:cleanTask } : {}), ...(cleanPaths ? { paths:cleanPaths } : {}), delivery, allow_main_push:false };
+        const job = { pr:a.pr, jobId, headSha:p.head.sha, sourceRepo:targetRepo,
+          ...(a.sourcePr !== undefined ? { sourcePr:a.sourcePr } : { sourceRef:resolvedRef }), sourceHeadSha:resolvedSha, delivery };
+        if (onSubmitting) await onSubmitting(job);
+        try {
+          const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+encodeComment(REQ_V3, request)]);
+          if (!Number.isSafeInteger(posted?.id) || posted.id <= 0 || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
+          return { status:'submitted', ...job, commentId:posted.id };
+        } catch (error) {
+          if (onSubmitting) throw new DotGitSubmitUnknownError(job, error);
+          throw error;
+        }
+      }
+      // Explicit default repo preserves the legacy v2 payload and reply.
+      if (mailboxReviews && ['ui','tests'].includes(a?.mode) && typeof a?.sourceRepo === 'string' && a.sourceRepo.toLowerCase() === REPO.toLowerCase()) {
+        a = { ...a }; delete a.sourceRepo;
+      }
       const review = mailboxReviews && (a?.mode === 'ui' || a?.mode === 'tests');
+      if (review && !allowedRepoMap.has(REPO.toLowerCase())) throw Error('Source repository is not allowed.');
       if (review) {
         const withSha = exact(a,['pr','mode','sourcePr','sourceHeadSha']);
         if ((!withSha && !exact(a,['pr','mode','sourcePr'])) || !prValid(a.sourcePr) || (withSha && !shaValid(a.sourceHeadSha))) {

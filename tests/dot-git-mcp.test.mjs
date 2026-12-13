@@ -9,6 +9,87 @@ import { createDotGitHandler, getDotGitStatus } from '../scripts/dot-git-mcp.mjs
 import { encodeComment, MAILBOX, OWNER, REPO } from '../scripts/dot-review-mcp.mjs';
 import { createDotGitJobsStore } from '../lib/dot-git-jobs.mjs';
 
+test('Phase 2 tool schema, fresh allowlist and task previews persist and recover v2 findings/Draft PRs', async t => {
+  const { jobsStore } = storeFixture(t);
+  const settings = { enabled:true, dotGitEnabled:true, dotGitAllowImplement:false, dotGitAllowedRepos:REPO };
+  const calls = [];
+  const target = OWNER + '/Other';
+  const finding = { severity:'warning', file:'lib/a.mjs', line:2, message:'Inspect validation' };
+  const api = async a => {
+    calls.push(a);
+    if (a[0] === '/user') return owner;
+    if (a[0] === '/repos/' + MAILBOX + '/pulls/1') return mailbox;
+    if (a[0] === '/repos/' + target) return { owner, default_branch:'main' };
+    if (a[0].includes('/commits/')) return { sha:SOURCE_HEAD };
+    if (a[0] === '--method') return { id:19, user:owner };
+    if (a[0].includes('/issues/1/comments?')) return [{ id:23, user:owner, body:encodeComment('agy-dot-result/v2', {
+      job_id:JOB, head_sha:HEAD, status:'done', summary:'Draft created', actions:[{ type:'offer_test', preset:'npm-test' }],
+      findings:[finding], pr:{ repo:target, number:33, branch:'dot/fix', head_sha:SOURCE_HEAD, draft:true },
+    }) }];
+    throw Error('Unexpected API');
+  };
+  const handler = createDotGitHandler({ settingsStore:{ get:()=>settings }, jobsStore, api, makeId:()=>JOB });
+  const listed = await handler({ id:1, method:'tools/list' });
+  const schema = listed.result.tools.find(x => x.name === 'dot_git_subagent_run').inputSchema;
+  assert.deepEqual(schema.properties.mode.enum, ['summary','ui','tests','code-review','security','ask','implement']);
+  assert.equal(schema.properties.paths.maxItems, 12);
+  const args = { mode:'implement', sourceRepo:target, sourceRef:'feature/a', task:'Fix validation ' + 'x'.repeat(200), paths:['lib/a.mjs'], wait:false };
+  assert.equal((await call(handler, 'dot_git_subagent_run', args)).isError, true);
+  assert.equal(calls.length, 0);
+  settings.dotGitAllowImplement = true;
+  assert.equal((await call(handler, 'dot_git_subagent_run', args)).isError, true);
+  assert.equal(calls.length, 0);
+  settings.dotGitAllowedRepos = target;
+  const submitted = (await call(handler, 'dot_git_subagent_run', args)).structuredContent;
+  assert.equal(submitted.delivery, 'draft_pr');
+  assert.equal(submitted.taskPreview.length, 160);
+  assert.equal(submitted.sourceRef, 'feature/a');
+  assert.equal(submitted.sourceRepo, target);
+  const body = requestBody(calls.at(-1));
+  assert.ok(body.startsWith('agy-dot-request/v3'));
+  assert.equal(JSON.parse(body.split('\n')[2]).allow_main_push, false);
+  assert.equal(jobsStore.get(JOB).taskPreview, submitted.taskPreview);
+  const answer = (await call(handler, 'dot_git_subagent_result', { jobId:JOB, headSha:HEAD })).structuredContent;
+  assert.deepEqual(answer.findings, [finding]);
+  assert.equal(answer.resultPr.url, 'https://github.com/' + target + '/pull/33');
+  assert.equal(answer.sourceRepo, target);
+  assert.deepEqual(jobsStore.get(JOB).resultPr, answer.resultPr);
+  assert.deepEqual(jobsStore.get(JOB).findings, [finding]);
+  assert.equal(calls.filter(a => a[0] === '--method').length, 1);
+});
+
+test('Phase 2 secret guard blocks before GitHub and implement revocation blocks every subsequent API call', async t => {
+  const { jobsStore } = storeFixture(t);
+  const f = fixture();
+  for (const args of [
+    { mode:'ask', task:'Bearer abcdefgh' }, { mode:'security', task:'api-key=abc' },
+    { mode:'security', paths:['../bad'] }, { mode:'ask', task:'x'.repeat(1501) },
+  ]) assert.equal((await call(f.handler, 'dot_git_subagent_run', args)).isError, true);
+  assert.equal(f.calls.length, 0);
+  for (const stopAt of ['/user', '/repos/' + REPO, '/commits/', '--method']) {
+    const settings = { enabled:true, dotGitEnabled:true, dotGitAllowImplement:true };
+    const calls = [];
+    const handler = createDotGitHandler({ settingsStore:{ get:()=>settings }, jobsStore, makeId:()=>JOB, api:async a => {
+      calls.push(a);
+      if (a[0].includes(stopAt)) settings.dotGitAllowImplement = false;
+      if (a[0] === '/user') return owner;
+      if (a[0] === '/repos/' + MAILBOX + '/pulls/1') return mailbox;
+      if (a[0] === '/repos/' + REPO) return { owner, default_branch:'main' };
+      if (a[0].includes('/commits/')) return { sha:SOURCE_HEAD };
+      if (a[0] === '--method') return { id:19, user:owner };
+      throw Error('Unexpected API');
+    } });
+    const answer = await call(handler, 'dot_git_subagent_run', { mode:'implement', task:'Fix validation' });
+    assert.ok(calls.at(-1)[0].includes(stopAt));
+    if (stopAt === '--method') {
+      assert.equal(answer.structuredContent.status, 'disabled');
+      const count = calls.length;
+      assert.equal((await call(handler, 'dot_git_subagent_result', { jobId:JOB, headSha:HEAD })).structuredContent.status, 'disabled');
+      assert.equal(calls.length, count);
+    } else assert.equal(calls.some(a => a[0] === '--method'), false);
+  }
+});
+
 const HEAD = 'a'.repeat(40);
 const SOURCE_HEAD = 'b'.repeat(40);
 const JOB = '5ac3194c-17b2-45dc-8b3f-f0b1f222f201';

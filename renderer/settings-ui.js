@@ -32,6 +32,20 @@ export const SETTINGS_UI = [
     kind: T,
   },
   {
+    group: 'Nhà cung cấp API', key: 'dotGitAllowImplement',
+    label: 'Cho phép Dot triển khai', labelEn: 'Allow Dot implementation',
+    description: 'Cho phép Dot tạo nhánh mới và mở Draft PR trong repo được phép; không bao giờ push trực tiếp lên main.',
+    descriptionEn: 'Allow Dot to create a new branch and open a Draft PR in an allowlisted repository; never push directly to main.',
+    kind: T, dependsOn: 'dotGitEnabled',
+  },
+  {
+    group: 'Nhà cung cấp API', key: 'dotGitAllowedRepos',
+    label: 'Repo GitHub được phép', labelEn: 'Allowlisted GitHub repositories',
+    description: 'Danh sách owner/repo, mỗi dòng một repo hoặc phân cách bằng dấu phẩy. Mặc định: vancuong2703/anti-plugin-lite.',
+    descriptionEn: 'Allowlisted owner/repo names, one per line or comma-separated. Default: vancuong2703/anti-plugin-lite.',
+    kind: 'repo-list', dependsOn: 'dotGitEnabled',
+  },
+  {
     group: 'Giao diện', key: 'language', label: 'Ngôn ngữ', labelEn: 'Language',
     description: 'Chuyển ngôn ngữ hiển thị giữa Tiếng Việt và English cho Agy Lite và giao diện Antigravity.',
     descriptionEn: 'Switch display language between Vietnamese and English for Agy Lite and Antigravity UI.',

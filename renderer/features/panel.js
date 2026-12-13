@@ -1,3 +1,4 @@
+import { DEFAULT_DOT_GIT_REPO, isValidDotGitAllowedRepos, parseDotGitAllowedRepos } from '../../lib/dot-git-repos.mjs';
 import { el, svgEl, injectStyle } from '../core/dom.js';
 import { createSelectController } from '../core/select.js';
 import { getLang, tr, fmtDateTime } from '../core/i18n.js';
@@ -282,7 +283,7 @@ export function createPanelFeature() {
   return {
     id: 'panel',
     settingKey: null,
-    liveSettingKeys: ['dotGitEnabled'],
+    liveSettingKeys: ['dotGitEnabled', 'dotGitAllowImplement', 'dotGitAllowedRepos'],
     requires: [],
     alwaysOn: true,
     mount(ctx) {
@@ -308,6 +309,9 @@ export function createPanelFeature() {
       let dotCheckSeq = 0;
       let dotCheck = 'idle';
       let dotSaving = false;
+      let dotReposDraft = settings.dotGitAllowedRepos ?? DEFAULT_DOT_GIT_REPO;
+      let dotReposDirty = false;
+      let dotReposMsg = '';
       let provForm = null; // { id, name, protocol, baseUrl, apiKey, showKey, modelsText, fetchedModels, busy, msg, msgTone }
       let accState = { status: 'idle', active: null, history: [], readyCount: 0, globalResets: [], err: '' };
       let accSeq = 0;
@@ -363,7 +367,8 @@ export function createPanelFeature() {
 
       async function change(patch) {
         error = '';
-        const changesDot = 'dotGitEnabled' in patch || 'enabled' in patch;
+        const changesDot = ['dotGitEnabled', 'dotGitAllowImplement', 'dotGitAllowedRepos', 'enabled'].some((key) => key in patch);
+        let succeeded = false;
         if (changesDot) {
           if (dotSaving) return;
           dotSaving = true;
@@ -376,11 +381,13 @@ export function createPanelFeature() {
         try {
           settings = await rpc.call('settings.set', { patch: finalPatch });
           applySettings?.(settings);
+          succeeded = true;
         } catch (e) {
           error = `${tr(L(), 'Lỗi', 'Error')}: ${e?.message ?? e}`;
         }
         if (changesDot) dotSaving = false;
         render();
+        return succeeded;
       }
 
       function switchCtl(s, off, labelId, descId) {
@@ -434,9 +441,9 @@ export function createPanelFeature() {
         const s = localizeSetting(raw, lang);
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
-        const missing = !['language', 'dotGitEnabled'].includes(s.key) && !known.has(s.key);
+        const missing = !['language', 'dotGitEnabled', 'dotGitAllowImplement', 'dotGitAllowedRepos'].includes(s.key) && !known.has(s.key);
         const dep = s.dependsOn && !settings[s.dependsOn];
-        const off = !on || missing || dep || (s.key === 'dotGitEnabled' && dotSaving);
+        const off = !on || missing || dep || (s.key.startsWith('dotGit') && dotSaving);
         const ctl = (labelId, descId) => (s.kind === 'select'
           ? selectCtl.renderTrigger({
               key: s.key,
@@ -449,6 +456,14 @@ export function createPanelFeature() {
             })
           : s.kind === 'color'
             ? colorCtl(s, off, labelId, descId)
+            : s.kind === 'repo-list'
+              ? el('div', { class: 'flex items-center gap-2' },
+                  el('span', { class: 'text-sm truncate max-w-[180px]', 'data-agy-lite-setting': s.key },
+                    (() => {
+                      const repos = parseDotGitAllowedRepos(settings[s.key] ?? DEFAULT_DOT_GIT_REPO);
+                      return repos.length === 1 ? repos[0] : `${repos.length} ${tr(lang, 'repo', 'repositories')}`;
+                    })()),
+                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; query = ''; searchEl.value = ''; loadProviders(); loadApprovals(); render(); } }, tr(lang, 'Cấu hình…', 'Configure…')))
             : s.kind === 'model-ref'
               ? el('div', { class: 'flex items-center gap-2' },
                   el('span', { class: 'text-sm text-secondary-foreground truncate max-w-[180px]', 'data-agy-lite-setting': s.key }, formatModelRefLabel(settings[s.key])),
@@ -640,6 +655,51 @@ export function createPanelFeature() {
           tr(lang, 'Kiểm tra kết nối', 'Test connection')));
       }
 
+      function dotReposEditor(lang) {
+        const entry = localizeSetting(SETTINGS_UI.find((s) => s.key === 'dotGitAllowedRepos'), lang);
+        const off = !dotEnabled() || dotSaving;
+        const reposInput = el('textarea', {
+          id: 'agy-lite-dot-repos', class: TEXTAREA_CLS, 'data-agy-lite-dot-git-repos': true,
+          'aria-describedby': 'agy-lite-dot-repos-desc', rows: 2, placeholder: DEFAULT_DOT_GIT_REPO,
+          disabled: off,
+          oninput: (ev) => {
+            if (!dotEnabled() || dotSaving) return;
+            dotReposDraft = ev.target.value;
+            dotReposDirty = dotReposDraft !== (settings.dotGitAllowedRepos ?? DEFAULT_DOT_GIT_REPO);
+            dotReposMsg = '';
+            const msg = document.querySelector('[data-agy-lite-dot-git-repos-msg]');
+            if (msg) msg.textContent = '';
+          },
+        });
+        reposInput.value = dotReposDraft;
+        return el('div', { class: 'px-2 flex flex-col gap-2' },
+          el('label', { for: 'agy-lite-dot-repos', class: 'text-sm' }, entry.label),
+          el('p', { id: 'agy-lite-dot-repos-desc', class: 'text-xs text-muted-foreground' }, entry.description),
+          reposInput,
+          el('button', { type: 'button', class: C.btn, 'data-agy-lite-dot-git-repos-save': true, disabled: off,
+            onclick: async () => {
+              if (!dotEnabled() || dotSaving) return;
+              if (!isValidDotGitAllowedRepos(dotReposDraft)) {
+                dotReposMsg = 'invalid';
+                render();
+                return;
+              }
+              dotReposMsg = '';
+              if (await change({ dotGitAllowedRepos: dotReposDraft.trim() || DEFAULT_DOT_GIT_REPO })) {
+                dotReposDraft = settings.dotGitAllowedRepos ?? DEFAULT_DOT_GIT_REPO;
+                dotReposDirty = false;
+                dotReposMsg = 'saved';
+                render();
+              }
+            },
+          }, tr(lang, 'Lưu', 'Save')),
+          el('span', { class: 'text-xs text-muted-foreground', role: 'status', 'aria-live': 'polite', 'data-agy-lite-dot-git-repos-msg': true },
+            dotReposMsg === 'invalid'
+              ? tr(lang, 'Repo không hợp lệ: tối đa 20 repo vancuong2703/repo, không gồm dot-gpt-mailbox (tối đa 1500 ký tự).',
+                'Invalid repositories: up to 20 vancuong2703/repo names, excluding dot-gpt-mailbox (1500 characters max).')
+              : dotReposMsg === 'saved' ? tr(lang, 'Đã lưu.', 'Saved.') : ''));
+      }
+
       function providersBody() {
         const lang = L();
         const out = [];
@@ -649,15 +709,17 @@ export function createPanelFeature() {
           'data-agy-lite-dot-git-source': true,
         },
           settingRow(dotSetting),
+          settingRow(SETTINGS_UI.find((entry) => entry.key === 'dotGitAllowImplement')),
+          dotReposEditor(lang),
           el('p', { class: 'px-2 text-xs text-muted-foreground' },
             tr(lang,
-              'Dùng như subagent, không phải model chat trực tiếp.',
-              'Use as a subagent, not a direct chat model.')),
+              'Tác vụ có phạm vi giới hạn trong repo được phép. Triển khai chỉ tạo nhánh mới và Draft PR, không push lên main.',
+              'Bounded tasks in allowlisted repositories. Implementation only creates a new branch and Draft PR, never pushes to main.')),
           dotConnectionRow(lang),
           el('p', { class: 'px-2 text-xs text-muted-foreground' },
             tr(lang,
-              'Chỉ gửi mã việc, loại rà soát và tham chiếu PR. Không gửi mã nguồn, nội dung chat hoặc khóa API vào hộp thư.',
-              'Sends only the job ID, review preset, and PR reference. No source code, chat contents, or API keys go to the mailbox.'))));
+              'Dùng như subagent, không phải chat trực tiếp. Không gửi bí mật hoặc khóa API; chỉ gửi yêu cầu tác vụ và tham chiếu repo/PR cần thiết.',
+              'Use as a subagent, not direct chat. No secrets or API keys; send only the task request and required repo/PR references.'))));
         const addBtn = el('button', {
           type: 'button',
           class: C.btn,
@@ -2004,11 +2066,15 @@ export function createPanelFeature() {
 
       ctx.onSettings?.((next) => {
         const changed = next.enabled !== settings.enabled || next.dotGitEnabled !== settings.dotGitEnabled;
-        settings = next;
-        if (changed) {
-          resetDotCheck();
-          render();
+        const reposChanged = next.dotGitAllowedRepos !== settings.dotGitAllowedRepos;
+        const implementChanged = next.dotGitAllowImplement !== settings.dotGitAllowImplement;
+        if (reposChanged && !dotReposDirty) {
+          dotReposDraft = next.dotGitAllowedRepos ?? DEFAULT_DOT_GIT_REPO;
+          dotReposMsg = '';
         }
+        settings = next;
+        if (changed) resetDotCheck();
+        if (changed || reposChanged || implementChanged) render();
       });
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);

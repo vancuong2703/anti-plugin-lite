@@ -317,18 +317,31 @@ function createDotGitHistory(callRpc) {
       disabled: tr(lang, 'Đã tắt', 'Disabled'),
     };
     // Never render actions, command payloads, or links from job results.
-    const rows = jobs.map(({ jobId, status, mode, sourcePr, summary, updatedAt }) => [
-      jobId, status, mode, sourcePr, typeof summary === 'string' ? summary : '', fmtDateTime(updatedAt),
+    const modes = {
+      summary: 'Ping', ui: 'UI', tests: tr(lang, 'Kiểm thử', 'Tests'),
+      'code-review': tr(lang, 'Rà code', 'Code review'), security: tr(lang, 'Bảo mật', 'Security'),
+      ask: tr(lang, 'Hỏi đáp', 'Ask'), implement: tr(lang, 'Triển khai', 'Implement'),
+    };
+    const rows = jobs.map(({ jobId, status, mode, sourceRepo, sourcePr, sourceRef, summary, taskPreview, updatedAt, resultPr, findings }) => [
+      jobId, status, mode,
+      typeof sourceRepo === 'string' && sourceRepo !== 'vancuong2703/anti-plugin-lite' ? sourceRepo.split('/')[1] : '',
+      Number.isSafeInteger(sourcePr) ? 'PR #' + sourcePr : typeof sourceRef === 'string' ? sourceRef : '',
+      typeof summary === 'string' && summary.trim() ? summary : typeof taskPreview === 'string' ? taskPreview : '',
+      fmtDateTime(updatedAt),
+      resultPr?.number && typeof resultPr.branch === 'string' && resultPr.branch
+        ? `Draft PR #${resultPr.number} · ${resultPr.branch}` : '',
+      Array.isArray(findings) && findings.length > 0 ? `${findings.length} ${tr(lang, 'phát hiện', 'findings')}` : '',
     ]);
     const sig = JSON.stringify([lang, failed, rows]);
     if (section?.parentNode === host && signature === sig) return;
     const scroll = section?.querySelector('.agy-dot-jobs')?.scrollTop || 0;
-    const list = el('div', { class: 'agy-dot-jobs' }, rows.map(([id, status, mode, pr, summary, time]) => {
-      const title = [mode === 'ui' ? 'UI' : mode === 'tests' ? tr(lang, 'Kiểm thử', 'Tests') : 'Ping',
-        Number.isSafeInteger(pr) ? 'PR #' + pr : null, labels[status]].filter(Boolean).join(' · ');
+    const list = el('div', { class: 'agy-dot-jobs' }, rows.map(([id, status, mode, repo, ref, summary, time, draft, findings]) => {
+      const title = [modes[mode] || 'Ping', repo, ref, labels[status]].filter(Boolean).join(' · ');
       return el('div', { class: 'agy-dot-job', 'data-agy-lite-dot-job': id, 'data-status': status },
         el('div', { class: 'agy-es-title', title }, title),
         el('div', { class: 'agy-es-sub', title: id }, [time, id.slice(0, 8)].filter(Boolean).join(' · ')),
+        draft ? el('div', { class: 'agy-es-sub', dir: 'auto' }, draft) : null,
+        findings ? el('div', { class: 'agy-es-sub' }, findings) : null,
         summary ? el('div', { class: 'agy-es-sub', title: summary, dir: 'auto' }, summary) : null);
     }));
     const next = el('section', { 'data-agy-lite-dot-history': true, 'aria-label': 'Dot Git' },
@@ -371,7 +384,7 @@ function createDotGitHistory(callRpc) {
     else render();
   }
 
-  return { update, dispose: () => update({}) };
+  return { update, render, dispose: () => update({}) };
 }
 
 export const externalSubagentsSidebarFeature = {
@@ -751,7 +764,9 @@ export const externalSubagentsSidebarFeature = {
 
     const obs = typeof MutationObserver === 'function' && document.body
       ? new MutationObserver(() => {
-          if (destroyed || rendering || !sessions.length || settings.externalModels === false) return;
+          if (destroyed || rendering) return;
+          dotHistory.render();
+          if (!sessions.length || settings.externalModels === false) return;
           if (!sidebarEl?.isConnected && findRightSidebarContainer(document)) {
             if (obsTimer) return;
             obsTimer = setTimeout(() => {

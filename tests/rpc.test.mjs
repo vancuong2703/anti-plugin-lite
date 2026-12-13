@@ -8,6 +8,20 @@ import { createSettingsStore } from '../lib/settings.mjs';
 import { createAiProvidersStore } from '../lib/ai-providers-store.mjs';
 const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
+test('Dot Git RPCs accept omitted/null params and reject primitive, array or unexpected fields', async () => {
+  const { rpc, settings } = mk();
+  for (const enabled of [false, true]) {
+    settings.set({ dotGitEnabled:enabled });
+    for (const method of ['dotGit.status','dotGit.jobs']) {
+      assert.deepEqual(await rpc(method, null), await rpc(method, {}));
+      assert.deepEqual(await rpc(method), await rpc(method, {}));
+      for (const params of [[], ['x'], 1, false, '', 'x', { unexpected:true }]) {
+        await assert.rejects(rpc(method, params), /INVALID_PARAMS/);
+      }
+    }
+  }
+});
+
 const mk = () => {
   const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-'));
   const settings = createSettingsStore(d);

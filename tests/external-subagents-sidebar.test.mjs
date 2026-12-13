@@ -543,6 +543,78 @@ test('Dot Git shows localized, read-only local history separate from external AP
   } finally { unmount?.(); globalThis.document = prev; }
 });
 
+test('Dot Git Phase 2 modes, references, findings and Draft PRs are localized plain text', async () => {
+  const prev = globalThis.document;
+  const { doc, root } = createFakeDoc();
+  globalThis.document = doc;
+  const modes = ['summary', 'ui', 'tests', 'code-review', 'security', 'ask', 'implement'];
+  const jobs = modes.map((mode, i) => ({
+    jobId: `phase2-${i}`, status: 'done', mode,
+    sourceRepo: i === 0 ? 'vancuong2703/anti-plugin-lite' : 'vancuong2703/another-repo',
+    sourcePr: i === 0 ? 42 : undefined, sourceRef: i === 0 ? 'hidden-ref' : 'feature/ref',
+    summary: i === 0 ? 'Summary wins' : ' ', taskPreview: '<script>task preview</script>',
+    findings: [{ severity: 'high', file: 'a.js', message: 'do not render finding payload' }, {}],
+    resultPr: { repo: 'vancuong2703/another-repo', number: 17, branch: '<b>dot/branch</b>', draft: true, url: 'javascript:untrusted' },
+  }));
+  let unmount, update;
+  try {
+    unmount = externalSubagentsSidebarFeature.mount({
+      settings: { enabled: true, dotGitEnabled: true, language: 'en', externalModels: false },
+      callRpc: async () => ({ jobs }), onSettings: (fn) => { update = fn; },
+    });
+    await new Promise((r) => setImmediate(r));
+    const history = () => root.all().find((n) => n.getAttribute('data-agy-lite-dot-history') !== null);
+    for (const label of ['Ping', 'UI', 'Tests', 'Code review', 'Security', 'Ask', 'Implement', 'another-repo',
+      'feature/ref', 'PR #42', 'Draft PR #17 · <b>dot/branch</b>', '2 findings', '<script>task preview</script>', 'Summary wins']) {
+      assert.ok(history().textContent.includes(label), label);
+    }
+    assert.doesNotMatch(history().textContent, /anti-plugin-lite|hidden-ref|do not render|javascript:/);
+    assert.ok(!history().all().some((n) => ['a', 'button', 'script', 'b'].includes(n.tag)));
+    update({ language: 'vi' });
+    for (const label of ['Rà code', 'Triển khai', 'Hỏi đáp', 'Bảo mật', 'Kiểm thử', '2 phát hiện']) assert.ok(history().textContent.includes(label));
+  } finally { unmount?.(); globalThis.document = prev; }
+});
+
+test('Dot Git MutationObserver restores cached history in a new host with no external API sessions', async () => {
+  const prevDoc = globalThis.document;
+  const prevObserver = globalThis.MutationObserver;
+  const { doc, root, body } = createFakeDoc();
+  globalThis.document = doc;
+  let observe;
+  globalThis.MutationObserver = class {
+    constructor(cb) { observe = cb; }
+    observe() {}
+    disconnect() {}
+  };
+  let unmount, update;
+  const calls = [];
+  try {
+    unmount = externalSubagentsSidebarFeature.mount({
+      settings: { enabled: true, dotGitEnabled: true, language: 'en', externalModels: true },
+      callRpc: async (method) => {
+        calls.push(method);
+        return method === 'dotGit.jobs' ? { jobs: [{ jobId: 'cached-job', mode: 'ask', status: 'done', taskPreview: 'cached preview' }] } : { sessions: [] };
+      },
+      onSettings: (fn) => { update = fn; },
+    });
+    await new Promise((r) => setImmediate(r));
+    for (const externalModels of [true, false]) {
+      update({ externalModels });
+      root.querySelector('[data-testid="overview-panel-host"]').remove();
+      observe();
+      assert.ok(!root.all().some((n) => n.getAttribute('data-agy-lite-dot-history') !== null));
+      const host = new Node('div'); host.setAttribute('data-testid', 'overview-panel-host');
+      body.append(host);
+      observe(); observe();
+      assert.match(host.textContent, /Ask.*cached preview/);
+      assert.equal(host.all().filter((n) => n.getAttribute('data-agy-lite-dot-history') !== null).length, 1);
+    }
+    assert.deepEqual(calls, ['dotGit.jobs', 'external.sessions']);
+  } finally {
+    unmount?.(); globalThis.document = prevDoc; globalThis.MutationObserver = prevObserver;
+  }
+});
+
 test('Dot Git sidebar respects both opt-ins, ignores late replies and sanitizes RPC failures', async () => {
   const prev = globalThis.document;
   const { doc, root } = createFakeDoc();

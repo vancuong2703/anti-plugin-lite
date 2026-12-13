@@ -4,6 +4,29 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULTS, CONTEXT_LIMITS, QUOTA_POLL_SECONDS, DEFAULT_RING_COLOR, normalizeSettings, createSettingsStore } from '../lib/settings.mjs';
+import { DOT_GIT_OWNER, DEFAULT_DOT_GIT_REPO, DOT_GIT_MAILBOX_REPO, isValidDotGitAllowedRepos, parseDotGitAllowedRepos } from '../lib/settings.mjs';
+
+test('Dot Git repository settings validate bounds, ownership, mailbox exclusion and deduplication', () => {
+  assert.equal(DOT_GIT_OWNER, 'vancuong2703');
+  assert.equal(DOT_GIT_MAILBOX_REPO, DOT_GIT_OWNER + '/dot-gpt-mailbox');
+  assert.equal(DEFAULTS.dotGitAllowImplement, false);
+  assert.equal(DEFAULTS.dotGitAllowedRepos, DEFAULT_DOT_GIT_REPO);
+  for (const raw of ['', ' \r\n ', DEFAULT_DOT_GIT_REPO, 'VANCUONG2703/Other,\nvancuong2703/repo.two']) assert.equal(isValidDotGitAllowedRepos(raw), true);
+  for (const raw of [null, [], 12, 'x'.repeat(1501), 'foreign/repo', DOT_GIT_MAILBOX_REPO.toUpperCase(), 'vancuong2703/.', 'vancuong2703/..', 'vancuong2703/a b', Array(21).fill(DEFAULT_DOT_GIT_REPO).join(',')]) {
+    assert.equal(isValidDotGitAllowedRepos(raw), false);
+    assert.deepEqual(parseDotGitAllowedRepos(raw), [DEFAULT_DOT_GIT_REPO]);
+  }
+  assert.deepEqual(parseDotGitAllowedRepos(''), [DEFAULT_DOT_GIT_REPO]);
+  assert.deepEqual(parseDotGitAllowedRepos('vancuong2703/Other,VANCUONG2703/OTHER'), ['vancuong2703/Other']);
+  assert.equal(isValidDotGitAllowedRepos('Other/repo', 'other'), true);
+  const store = createSettingsStore(tmp());
+  store.set({ dotGitAllowImplement:true, dotGitAllowedRepos:'vancuong2703/Other' });
+  assert.equal(store.get().dotGitAllowImplement, true);
+  assert.throws(() => store.set({ dotGitAllowImplement:'yes' }), /INVALID_VALUE/);
+  assert.throws(() => store.set({ dotGitAllowedRepos:DOT_GIT_MAILBOX_REPO }), /INVALID_VALUE/);
+  assert.equal(normalizeSettings({ dotGitAllowedRepos:'foreign/repo' }).dotGitAllowedRepos, DEFAULT_DOT_GIT_REPO);
+});
+
 const tmpDirs = [];const mkTmp = (prefix) => { const d = fs.mkdtempSync(prefix); tmpDirs.push(d); return d; };test.after(() => { for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true }); });
 
 const tmp = () => mkTmp(path.join(os.tmpdir(), 'agy-lite-'));

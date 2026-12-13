@@ -5,6 +5,36 @@ import os from 'node:os';
 import path from 'node:path';
 import { createDotGitJobsStore, DOT_GIT_HISTORY_LIMIT } from '../lib/dot-git-jobs.mjs';
 
+test('Phase 2 stores ref jobs, redacts previews/findings, canonicalizes Draft PR links and rejects changed identity', async t => {
+  const { store, file } = fixture(t);
+  const repo = 'vancuong2703/Other';
+  const secret = 'ghp_' + 'z'.repeat(32);
+  const pr = { repo, number:22, branch:'dot/fix', headSha:sha, draft:true, url:'https://evil.invalid' };
+  for (const [i, mode] of ['ui','tests','code-review','security','ask','implement'].entries()) {
+    const saved = await store.put({ ...record(i + 1), mode, sourceRepo:repo, sourceRef:'feature/work', sourceHeadSha:sha,
+      taskPreview:'Inspect ' + secret + ' ' + 'x'.repeat(200), status:'done', resultPr:pr,
+      findings:[{ severity:'warning', file:'lib/a.mjs', line:2, message:'token=' + secret, command:'ignored' },
+        { severity:'info', file:'../escape', message:'bad' }, { severity:'info', file:'ok', line:0, message:'bad' }],
+      actions:[{ tool:'ui.offer_test', arguments:{ preset:'npm-test' } }] });
+    assert.equal(saved.sourceRepo, repo);
+    assert.equal(saved.sourceRef, 'feature/work');
+    assert.equal(saved.taskPreview.length, 160);
+    assert.deepEqual(saved.findings, [{ severity:'warning', file:'lib/a.mjs', line:2, message:'[redacted]' }]);
+    assert.equal(saved.resultPr.url, 'https://github.com/' + repo + '/pull/22');
+    assert.equal(saved.actions[0].arguments.label, 'Node: Full Agy Lite test suite');
+    await assert.rejects(store.put({ ...saved, sourceRef:'different' }), /identity changed/);
+  }
+  assert.equal(fs.readFileSync(file, 'utf8').includes(secret), false);
+  for (const sourceRef of ['../bad','a//b','/main','main/', 'a'.repeat(121)]) {
+    await assert.rejects(store.put({ ...record(99), mode:'ask', sourceRef, sourceHeadSha:sha }), /Invalid/);
+  }
+  const badPr = await store.put({ ...record(98), status:'done', resultPr:{ ...pr, branch:'MAIN' } });
+  assert.equal(badPr.resultPr, undefined);
+  const old = await store.put({ ...record(97), mode:'ui', sourcePr:7, sourceHeadSha:sha });
+  assert.equal(old.sourcePr, 7);
+  assert.equal(old.sourceRepo, undefined);
+});
+
 const sha = 'a'.repeat(40);
 const jobId = i => '11111111-1111-4111-a111-' + i.toString(16).padStart(12, '0');
 const record = i => ({ jobId:jobId(i), mode:'summary', mailboxHeadSha:sha, status:'pending', createdAt:i, updatedAt:i });
