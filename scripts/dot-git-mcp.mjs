@@ -63,10 +63,14 @@ function createTransport({ settingsStore, api, makeId, clock }) {
     return settings?.enabled === true && settings?.dotGitEnabled === true;
   };
   const allowImplement = () => settingsStore?.get()?.dotGitAllowImplement === true;
+  const allowedRepos = () => parseDotGitAllowedRepos(settingsStore?.get()?.dotGitAllowedRepos);
   // Every API call is guarded, including pagination within a check and the only POST.
   const bridge = ({ deadline = Infinity, onSubmitting, implement = false } = {}) => createBridge({
     repository:MAILBOX, allowedPr:MAILBOX_PR, resultActor:OWNER, mailboxReviews:true, makeId, onSubmitting,
-    allowedRepos:parseDotGitAllowedRepos(settingsStore?.get()?.dotGitAllowedRepos), allowImplement:allowImplement(),
+    allowedRepos:allowedRepos(), allowImplement:allowImplement(),
+    beforeSubmit:repo => {
+      if (!allowedRepos().some(allowed => allowed.toLowerCase() === repo.toLowerCase())) throw new DotGitDisabled();
+    },
     api: args => {
       if (!enabled() || (implement && !allowImplement())) throw new DotGitDisabled();
       const remaining = deadline - clock();
@@ -149,9 +153,9 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
     }
   }
 
-  const getReply = (job, deadline, implement = false) => bridge({ deadline, implement })('dot_result', {
+  const getReply = (job, deadline, context) => bridge({ deadline, implement:context?.mode === 'implement' })('dot_result', {
     pr:MAILBOX_PR, jobId:job.jobId, headSha:job.headSha,
-  });
+  }, context);
 
   async function run(args) {
     const { submit, wait, timeoutMs } = parseRun(args);
@@ -193,7 +197,7 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
       if (!enabled() || (implement && !allowImplement())) return finish({ status:'disabled', enabled:false });
       if (clock() >= deadline) return finish({ status:'pending', timedOut:true });
       let result;
-      try { result = await getReply(job, deadline, implement); }
+      try { result = await getReply(job, deadline, { mode:submit.mode, sourceRepo:job.sourceRepo }); }
       catch (error) {
         if (error instanceof DotGitDisabled || !enabled()) return finish({ status:'disabled', enabled:false });
         if (error instanceof DotGitDeadline || clock() >= deadline) return finish({ status:'pending', timedOut:true });
@@ -218,12 +222,13 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
     if (!enabled()) return disabled();
     if (name === 'dot_git_subagent_result') {
       if (!exact(args, ['jobId','headSha'])) throw Error('Pass the returned jobId and headSha.');
-      const entry = jobsStore?.get(args.jobId);
+      const stored = jobsStore?.get(args.jobId);
+      const entry = stored?.mailboxHeadSha === args.headSha ? stored : undefined;
       if (entry?.mode === 'implement' && !allowImplement()) return disabled();
-      const result = await getReply(args, undefined, entry?.mode === 'implement');
-      const historySaved = entry?.mailboxHeadSha === args.headSha ? await record(entry, result) : true;
+      const result = await getReply(args, undefined, entry);
+      const historySaved = entry ? await record(entry, result) : true;
       return { provider:PROVIDER, ...result,
-        ...(entry?.mailboxHeadSha === args.headSha ? Object.fromEntries(['sourceRepo','sourceRef','taskPreview'].filter(k => entry[k] !== undefined).map(k => [k, entry[k]])) : {}),
+        ...(entry ? Object.fromEntries(['sourceRepo','sourceRef','taskPreview'].filter(k => entry[k] !== undefined).map(k => [k, entry[k]])) : {}),
         ...(historySaved ? {} : { historySaved:false }) };
     }
     return run(args);

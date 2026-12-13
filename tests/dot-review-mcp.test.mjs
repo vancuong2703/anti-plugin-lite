@@ -15,6 +15,7 @@ test('Phase 2 guards task secrets, refs and relative paths', () => {
   assert.equal(refValid('feature/a-1.0'), true);
   for (const ref of ['', '../bad', 'a..b', '/main', 'main/', 'a//b', 'a b', 'a'.repeat(121)]) assert.equal(refValid(ref), false);
   assert.deepEqual(sanitizePaths(['lib/a.mjs','tests\\a.mjs']), ['lib/a.mjs','tests\\a.mjs']);
+  assert.throws(() => sanitizePaths(['config/token=fixture']), /possible secret/);
   for (const paths of [[], null, Array(13).fill('ok'), ['../x'], ['a/../b'], ['a\\..\\b'], ['/x'], ['\\x'], ['C:x'], ['https://x'], ['x\n'], ['x'.repeat(201)]]) assert.throws(() => sanitizePaths(paths));
 });
 
@@ -22,11 +23,16 @@ test('v2 result findings and Draft PR are strictly validated; v1 remains exact',
   const finding = { severity:'warning', file:'lib/a.mjs', line:1, message:'Review this' };
   const draft = { repo, number:9, branch:'dot/fix', head_sha:sha, draft:true };
   const value = { ...output, findings:[finding], pr:draft, actions:[{ type:'offer_test', preset:'npm-test' }] };
-  const parse = x => parseResult({ ...result(), body:encodeComment(RES_V2, x) }, job, actors);
+  const parse = (x, context = { ...job, mode:'implement', sourceRepo:repo }) =>
+    parseResult({ ...result(), body:encodeComment(RES_V2, x) }, context, actors);
   const parsed = parse(value);
   assert.deepEqual(parsed.findings, [finding]);
   assert.deepEqual(parsed.resultPr, { repo, number:9, branch:'dot/fix', headSha:sha, draft:true, url:'https://github.com/' + repo + '/pull/9' });
   assert.equal(parsed.actions[0].requiresConfirmation, true);
+  assert.equal(parse(value, job), null);
+  assert.equal(parse(value, { ...job, mode:'code-review', sourceRepo:repo }), null);
+  assert.equal(parse(value, { ...job, mode:'implement', sourceRepo:owner + '/Other' }), null);
+  assert.equal(parse(value, { ...job, mode:'implement', sourceRepo:repo.toUpperCase() }).resultPr.repo, repo);
   assert.equal(parseResult(result(value), job, actors), null);
   for (const bad of [
     { ...value, extra:true }, { ...value, findings:null }, { ...value, findings:Array(26).fill(finding) },

@@ -36,6 +36,7 @@ export const relativePathValid = value => typeof value === 'string' && value.len
   !/^[\\/]|^[A-Za-z]:/.test(value) && !value.includes('://');
 export function sanitizePaths(paths) {
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 12 || !paths.every(relativePathValid)) throw Error('Invalid Dot Git relative paths.');
+  if (paths.some(hasSecret)) throw Error('Dot Git paths contain a possible secret. Remove it before submitting.');
   return [...paths];
 }
 export function findingValid(x) {
@@ -114,7 +115,8 @@ export function parseResult(comment, job, actors) {
   }
   if (v2 && Object.hasOwn(x, 'pr')) {
     resultPr = normalizeResultPr(x.pr);
-    if (!resultPr) return null;
+    if (!resultPr || job.mode !== 'implement' || typeof job.sourceRepo !== 'string' ||
+        resultPr.repo.toLowerCase() !== job.sourceRepo.toLowerCase()) return null;
   }
   return { status:x.status, summary:x.summary, actions, ...(findings ? { findings } : {}), ...(resultPr ? { resultPr } : {}) };
 }
@@ -128,7 +130,7 @@ export class DotGitSubmitUnknownError extends Error {
 
 export function createBridge({ api = github, repository = process.env.AGY_DOT_REVIEW_REPO || REPO, allowedPr = Number(process.env.AGY_DOT_REVIEW_PR),
   resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false, onSubmitting,
-  allowedRepos = [REPO], allowImplement = false } = {}) {
+  allowedRepos = [REPO], allowImplement = false, beforeSubmit } = {}) {
   if (repository !== REPO && repository !== MAILBOX) throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
   if (mailboxReviews && (repository !== MAILBOX || allowedPr !== 1 || resultActor !== OWNER)) throw Error('Dot Git reviews require the approved mailbox PR #1.');
   if (!prValid(allowedPr) || !loginValid(resultActor)) throw Error('Configure AGY_DOT_REVIEW_PR with the permitted draft PR number and verify AGY_DOT_RESULT_ACTOR.');
@@ -173,7 +175,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     return p.head.sha;
   }
 
-  return async function call(name, a) {
+  return async function call(name, a, resultJob = {}) {
     if (name === 'dot_status' && mailboxReviews && exact(a, [])) {
       await checkedPr(allowedPr);
       await checkedLogin();
@@ -221,6 +223,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
           ...(a.sourcePr !== undefined ? { sourcePr:a.sourcePr } : { sourceRef:resolvedRef }), sourceHeadSha:resolvedSha, delivery };
         if (onSubmitting) await onSubmitting(job);
         try {
+          beforeSubmit?.(targetRepo);
           const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+encodeComment(REQ_V3, request)]);
           if (!Number.isSafeInteger(posted?.id) || posted.id <= 0 || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
           return { status:'submitted', ...job, commentId:posted.id };
@@ -259,6 +262,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
       // Persist the correlation IDs before the only POST; a lost response is recoverable.
       if (onSubmitting) await onSubmitting(job);
       try {
+        if (review) beforeSubmit?.(REPO);
         const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+body]);
         if (!Number.isSafeInteger(posted?.id) || posted.id <= 0 || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
         return { status:'submitted', ...job, commentId:posted.id };
@@ -282,7 +286,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
       for (let i = list.length - 1; i >= 0; i--) {
         const comment = list[i];
         if (mailboxReviews && comment?.user?.id !== OWNER_ID) continue;
-        const result = parseResult(comment, a, actors);
+        const result = parseResult(comment, { ...a, mode:resultJob.mode, sourceRepo:resultJob.sourceRepo }, actors);
         if (result) return { jobId:a.jobId, commentId:comment.id, ...result };
       }
       return null;

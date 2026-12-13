@@ -128,3 +128,49 @@ test('handles concurrent writes alongside rapid reads cleanly without leftover s
   assert.deepEqual(saved.map(x => x.jobId), [jobId(6), jobId(5), jobId(4), jobId(3), jobId(2), jobId(1)]);
   assert.deepEqual(fs.readdirSync(dataDir), [path.basename(file)]);
 });
+
+test('reads a valid snapshot even when the filesystem returns short reads', async t => {
+  const { store } = fixture(t);
+  await store.put(record(1));
+  const readSync = fs.readSync;
+  t.mock.method(fs, 'readSync', (fd, bytes, offset, length, position) =>
+    readSync(fd, bytes, offset, Math.min(length, 17), position));
+  await store.put(record(2));
+  assert.deepEqual(store.list().map(x => x.jobId), [jobId(2), jobId(1)]);
+});
+
+test('does not replace unreadable, malformed or oversized history', async t => {
+  const { file, store } = fixture(t);
+  assert.deepEqual(store.list(), []);
+  for (const data of [
+    '{"jobs":',
+    '{"jobs":null}',
+    Buffer.from([0xff]),
+    Buffer.alloc(1024 * 1024 + 1, 0x20),
+  ]) {
+    fs.writeFileSync(file, data);
+    const original = fs.readFileSync(file);
+    assert.throws(() => store.list(), /history is unavailable/i);
+    await assert.rejects(store.put(record(1)), /history is unavailable/i);
+    assert.deepEqual(fs.readFileSync(file), original);
+  }
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  await assert.rejects(store.put(record(1)), /history is unavailable/i);
+  assert.equal(fs.statSync(file).isDirectory(), true);
+});
+
+test('evicts oldest jobs by serialized UTF-8 size before replacing history', async t => {
+  const { file, store } = fixture(t);
+  const findings = Array.from({length:25}, (_, i) => ({
+    severity:'info', file:'lib/a.mjs', line:i + 1, message:'測'.repeat(400),
+  }));
+  for (let i = 0; i < DOT_GIT_HISTORY_LIMIT; i++) {
+    await store.put({ ...record(i), status:'done', findings });
+    assert.ok(fs.statSync(file).size <= 1024 * 1024);
+  }
+  const list = store.list();
+  assert.ok(list.length > 1 && list.length < DOT_GIT_HISTORY_LIMIT);
+  assert.deepEqual(list.map(x => x.jobId),
+    Array.from({length:list.length}, (_, i) => jobId(DOT_GIT_HISTORY_LIMIT - 1 - i)));
+});

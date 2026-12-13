@@ -63,6 +63,7 @@ test('Phase 2 secret guard blocks before GitHub and implement revocation blocks 
   const f = fixture();
   for (const args of [
     { mode:'ask', task:'Bearer abcdefgh' }, { mode:'security', task:'api-key=abc' },
+    { mode:'security', paths:['config/token=fixture'] },
     { mode:'security', paths:['../bad'] }, { mode:'ask', task:'x'.repeat(1501) },
   ]) assert.equal((await call(f.handler, 'dot_git_subagent_run', args)).isError, true);
   assert.equal(f.calls.length, 0);
@@ -87,6 +88,32 @@ test('Phase 2 secret guard blocks before GitHub and implement revocation blocks 
       assert.equal((await call(handler, 'dot_git_subagent_result', { jobId:JOB, headSha:HEAD })).structuredContent.status, 'disabled');
       assert.equal(calls.length, count);
     } else assert.equal(calls.some(a => a[0] === '--method'), false);
+  }
+});
+
+test('GitHub submit uses live allowlist for both review protocols', async () => {
+  for (const args of [
+    { mode:'security', sourceRef:'main' },
+    { mode:'ui', sourcePr:7 },
+  ]) {
+    const settings = { enabled:true, dotGitEnabled:true, dotGitAllowedRepos:REPO };
+    let postCount = 0;
+    const handler = createDotGitHandler({
+      settingsStore:{ get:()=>settings }, makeId:()=>JOB,
+      api:async a => {
+        if (a[0] === '/user') return owner;
+        if (a[0] === '/repos/' + MAILBOX + '/pulls/1') return mailbox;
+        if (a[0] === '/repos/' + REPO) return { owner, default_branch:'main' };
+        if (a[0].includes('/commits/') || a[0].endsWith('/pulls/7')) {
+          settings.dotGitAllowedRepos = OWNER + '/Other';
+          return a[0].endsWith('/pulls/7') ? source : { sha:SOURCE_HEAD };
+        }
+        if (a[0] === '--method') { postCount++; return { id:19, user:owner }; }
+        throw Error('Unexpected API');
+      },
+    });
+    assert.equal((await call(handler, 'dot_git_subagent_run', args)).structuredContent.status, 'disabled');
+    assert.equal(postCount, 0);
   }
 });
 

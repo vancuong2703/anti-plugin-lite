@@ -699,6 +699,19 @@ test('I3: error bodies are short and HTML is never echoed; remote cannot redirec
   assert.equal(redir2.ok, false);
 });
 
+test('provider error details redact mock credentials before applying the display limit', async () => {
+  const apiKey = 'mock-provider-credential-' + 'k'.repeat(24);
+  const prefix = 'e'.repeat(188) + ' ';
+  const detail = prefix + apiKey + ' needs attention';
+  for (const payload of [{ error: { message: detail } }, detail]) {
+    const result = await listModels({ protocol: 'openai', apiKey }, {
+      fetcher: async () => jsonRes(payload, 401),
+    });
+    assert.equal(result.status, 401);
+    assert.equal(result.error, 'HTTP 401: ' + (prefix + '[REDACTED] needs attention').slice(0, 200).trim());
+  }
+});
+
 test('N-m4: IPv4-compatible, IPv4-translated and 6to4 IPv6 forms are blocked', async () => {
   const { isBlockedAddress } = await import('../lib/ai-provider.mjs');
   for (const a of ['::7f00:1', '::a9fe:a9fe', '::ffff:0:a00:1', '2002:c0a8:101::1']) assert.equal(isBlockedAddress(a), true, a);
