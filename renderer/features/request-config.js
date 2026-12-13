@@ -6,11 +6,33 @@ export const STAGE_UPDATE_RULE = 'During this task, communicate brief visible pr
 
 export const EFFICIENT_IO_RULE = 'Reduce unnecessary model round trips while respecting the task and platform permissions. Locate relevant files and symbols with available purpose-built search tools first; otherwise prefer rg when available, respect ignore rules, and use commands appropriate to the operating system. Batch already-known, independent searches and file reads in the same tool round when supported. Keep dependent operations sequential and honor any user-requested sequence. Read sufficient surrounding code once; read small relevant files whole and bounded regions of large files. Reuse unchanged information. Prefer focused edits that preserve unrelated work. Run the checks appropriate to the change and avoid redundant checks after they pass. Report meaningful milestones rather than narrating every command. Lead the final response with the result; keep detail proportional to the task and honor explicit requests for detailed explanations. Do not assume any fixed command allowlist or promised performance gain.';
 
+export function buildEfficientIoRule({
+  fastTools = false,
+  fastToolsWrite = false,
+  fastToolsExec = false,
+} = {}) {
+  if (!fastTools) return EFFICIENT_IO_RULE;
+  const clauses = [
+    EFFICIENT_IO_RULE,
+    'Fast local MCP routing: for 1-2 small files (<=800 lines), prefer native read_file whole (~7ms).',
+    'For large files (>800 lines) or multi-file orientation, call quick_outline (up to 40 files) first, then read_slices (<=8.8 KB UTF-8).',
+    'Consolidate multiple independent lookups into one batch_search (up to 20 queries: text, regex, symbol, related, glob, fuzzy, read-only git).',
+  ];
+  if (fastToolsWrite) {
+    clauses.push('For coordinated multi-file edits, use apply_edits (staged in memory with safe unique fuzzy fallback and atomic rollback).');
+  }
+  if (fastToolsExec) {
+    clauses.push('For parallel build/test/lint verification, use run_checks (compact output with error hydration).');
+  }
+  clauses.push('In long sessions (>150k context), consider offloading heavy bulk reads or image inspection to a subagent when available, permitted, and modality-compatible; never send sensitive data externally without explicit permission.');
+  return clauses.join(' ');
+}
+
 const VALID_LIMITS = new Set([256000, 500000, 1000000]);
 const SECTION_NAMES = ['agy_lite_stage_updates', 'agy_lite_efficient_io', 'agy_lite_external_orchestrator'];
 
 export function buildExternalOrchestratorRule(target, permission = 'ask') {
-  return `External Orchestrator Mode is active (target="${target}", permission="${permission}"). Act as the orchestrator: plan briefly, delegate local codebase exploration, editing, debugging, and reviews to the external API model via MCP tools external_worker_run (pass cwd and target="${target}") or external_ask (target="${target}"), then verify and summarize results concisely in the user's language.`;
+  return `External Orchestrator Mode is active (target="${target}", permission="${permission}"). Act as the orchestrator: plan briefly, delegate local codebase exploration, editing, debugging, and reviews to the external API model via MCP tools external_worker_run (pass cwd, target="${target}", and optional zero-copy filePaths) or external_ask (target="${target}", filePaths). external_worker_run runs asynchronously in the background so end your turn after launching (do not block in waitOnly polling loops) to let the user keep chatting; verify and summarize results concisely in the user's language.`;
 }
 
 function isAutoCommitEntry(entry) {
@@ -37,6 +59,9 @@ export function configureRequest(base, opts, schema) {
     const {
       stageUpdates = false,
       efficientIO = false,
+      fastTools = false,
+      fastToolsWrite = false,
+      fastToolsExec = false,
       contextLimit = 0,
       externalOrchestratorTarget = '',
       externalPermission = 'ask',
@@ -68,7 +93,10 @@ export function configureRequest(base, opts, schema) {
       prompts.appendPromptSections = [
         ...kept,
         ...(stageUpdates ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[0], content: STAGE_UPDATE_RULE })] : []),
-        ...(efficientIO ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[1], content: EFFICIENT_IO_RULE })] : []),
+        ...(efficientIO ? [Wb(I.PromptSectionSchema, {
+          title: SECTION_NAMES[1],
+          content: buildEfficientIoRule({ fastTools, fastToolsWrite, fastToolsExec }),
+        })] : []),
         ...(orchTarget ? [Wb(I.PromptSectionSchema, { title: SECTION_NAMES[2], content: buildExternalOrchestratorRule(orchTarget, externalPermission) })] : []),
       ];
       config.plannerConfig.promptSectionCustomizationConfig = prompts;
@@ -120,7 +148,7 @@ function isWritable(obj, prop) {
 export const requestConfigFeature = {
   id: 'request-config',
   settingKey: null,
-  extraSettingKeys: ['stageUpdates', 'efficientIO', 'contextLimit', 'externalModels', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
+  extraSettingKeys: ['stageUpdates', 'efficientIO', 'fastTools', 'fastToolsWrite', 'fastToolsExec', 'contextLimit', 'externalModels', 'externalMode', 'externalDefaultModel', 'externalSubagents', 'externalPermission'],
   requires: ['service', 'cascadeSchema'],
   mount(ctx) {
     const { settings = {}, caps = {} } = ctx;
@@ -134,6 +162,9 @@ export const requestConfigFeature = {
     const opts = {
       stageUpdates: Boolean(settings.stageUpdates),
       efficientIO: Boolean(settings.efficientIO),
+      fastTools: Boolean(settings.fastTools),
+      fastToolsWrite: Boolean(settings.fastTools && settings.fastToolsWrite),
+      fastToolsExec: Boolean(settings.fastTools && settings.fastToolsExec),
       contextLimit: VALID_LIMITS.has(settings.contextLimit) ? settings.contextLimit : 0,
       externalOrchestratorTarget,
       externalPermission: settings.externalPermission || 'ask',

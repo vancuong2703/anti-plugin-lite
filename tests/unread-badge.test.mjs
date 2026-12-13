@@ -44,7 +44,8 @@ test('nextUnread: open conversation cleared on focus; deleted ids ignored', () =
   assert.deepEqual([...nf.unread], ['a']);
 });
 
-test('feature: badge, loop guard, clear on focus, unmount restores', async () => {
+test('feature: settingKey, badge, loop guard, clear on focus, unmount restores', async () => {
+  assert.equal(unreadBadgeFeature.settingKey, 'unreadBadge');
   const docL = {}; const winL = {};
   let titleCb; let observed = 0; let disconnected = false;
   let sets = 0; let t = `(9) ${T}`;

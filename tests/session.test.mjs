@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, utimesSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { parseSession, sessionStamp } from '../lib/session.mjs';
+import { parseSession, sessionStamp, readExternalSessionIds } from '../lib/session.mjs';
 
 const varint = value => { const a = []; let n = BigInt(value); do { let b = Number(n & 127n); n >>= 7n; if (n) b |= 128; a.push(b); } while (n); return Buffer.from(a); };
 const integer = (n, value) => Buffer.concat([varint(n * 8), varint(value)]);
@@ -235,4 +235,93 @@ test('partial flag: false for a full read, true when only the tail is parsed', t
   }
   writeSync(fd, batch.join('')); closeSync(fd);
   assert.equal(parseSession(root, 'big-partial').partial, true);
+});
+
+test('readExternalSessionIds extracts from external_worker_run calls, results, and step outputs while ignoring external_list_workers and plain text', t => {
+  const stepOutDir = (root, cid, idx) => join(root, 'brain', cid, '.system_generated', 'steps', String(idx));
+  const { root } = fixture(t, 'conv-main', [
+    { step_index: 0, type: 'USER_INPUT', content: 'Remember ext_999999999999 from chat text' },
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      content: 'Listing workers ext_888888888888',
+      tool_calls: [{ name: 'agy-lite_external:external_list_workers', args: {} }],
+    },
+    {
+      step_index: 2,
+      type: 'GENERIC',
+      content: JSON.stringify({ ok: true, recentWorkers: [{ sessionId: 'ext_777777777777' }] }),
+    },
+    {
+      step_index: 3,
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [
+        { name: 'agy-lite_external:external_worker_run', args: { prompt: 'do x' } },
+        { name: 'call_mcp_tool', args: { ServerName: 'agy-lite_external', ToolName: 'external_worker_run', Arguments: { sessionId: 'ext_aaaa1111bbbb', waitOnly: true } } },
+      ],
+    },
+    {
+      step_index: 4,
+      type: 'GENERIC',
+      content: JSON.stringify({ ok: true, sessionId: 'ext_cccc2222dddd', status: 'completed' }),
+    },
+    {
+      step_index: 5,
+      type: 'GENERIC',
+      content: 'ok',
+    },
+    {
+      step_index: 6,
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'call_mcp_tool', args: { ToolName: 'external_worker_run', Arguments: {} } }],
+    },
+    {
+      step_index: 7,
+      type: 'GENERIC',
+      content: 'Result too large, saved to: C:\\tmp\\steps\\7\\output.txt',
+    },
+  ]);
+
+  mkdirSync(stepOutDir(root, 'conv-main', 7), { recursive: true });
+  writeFileSync(
+    join(stepOutDir(root, 'conv-main', 7), 'output.txt'),
+    `${JSON.stringify({ ok: true, sessionId: 'ext_eeee3333ffff', text: 'A'.repeat(1024) })}`,
+  );
+
+  // Also test subagent conversation + >65 cap
+  const sub = fixture(t, 'sub-1', [
+    {
+      step_index: 0,
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'external_worker_run', args: { sessionId: 'ext_1234567890ab', waitOnly: true } }],
+    },
+  ]);
+  const merged = new Set([
+    ...readExternalSessionIds(root, 'conv-main'),
+    ...readExternalSessionIds(sub.root, ['sub-1', '../invalid', 'sub-1']),
+  ]);
+  assert.deepEqual([...merged].sort(), [
+    'ext_1234567890ab',
+    'ext_aaaa1111bbbb',
+    'ext_cccc2222dddd',
+    'ext_eeee3333ffff',
+  ]);
+  assert.equal(merged.has('ext_999999999999'), false);
+  assert.equal(merged.has('ext_888888888888'), false);
+  assert.equal(merged.has('ext_777777777777'), false);
+
+  // Caps at 65 conversation IDs
+  const ids = Array.from({ length: 70 }, (_, idx) => `c${idx}`);
+  const lastDir = join(root, 'brain', 'c69', '.system_generated', 'logs');
+  mkdirSync(lastDir, { recursive: true });
+  writeFileSync(join(lastDir, 'transcript.jsonl'), JSON.stringify({
+    step_index: 0,
+    type: 'PLANNER_RESPONSE',
+    content: '',
+    tool_calls: [{ name: 'external_worker_run', args: { sessionId: 'ext_ffffffffffff' } }],
+  }) + '\n');
+  assert.equal(readExternalSessionIds(root, ids).has('ext_ffffffffffff'), false);
 });

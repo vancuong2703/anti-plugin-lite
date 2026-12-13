@@ -9,6 +9,7 @@ export const EXPECTED_MOUNTED = [
   'outline',
   'i18n-vi',
   'composer-bar',
+  'sidebar-quota',
   'unread-badge',
   'turn-timing',
   'context-popover',
@@ -23,6 +24,9 @@ export const EXPECTED_MOUNTED = [
   'account-tracker',
   'move-conversation',
   'importer',
+  'quota-meter',
+  'thinking-bar',
+  'external-subagents-sidebar',
 ];
 
 export const VERIFY_EXPRESSION = `(() => {

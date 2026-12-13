@@ -37,4 +37,7 @@ test('initial settings embedded; skipped in iframes and foreign origins', () => 
   const other = ctx('plugin://x');
   vm.runInContext(buildSource({ version: '1', settings, rendererJs: body }), other);
   assert.equal(other.runs, 0);
+  const httpLoop = ctx('http://127.0.0.1:63292');
+  vm.runInContext(buildSource({ version: '1', settings, rendererJs: body }), httpLoop);
+  assert.equal(httpLoop.runs, 1);
 });

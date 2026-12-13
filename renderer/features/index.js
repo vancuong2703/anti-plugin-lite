@@ -4,6 +4,7 @@ import { compactFeature } from './compact.js';
 import { outlineFeature } from './outline.js';
 import { i18nViFeature } from './i18n-vi.js';
 import { composerBarFeature } from './composer-bar.js';
+import { sidebarQuotaFeature } from './sidebar-quota.js';
 import { unreadBadgeFeature } from './unread-badge.js';
 import { turnTimingFeature } from './turn-timing.js';
 import { contextPopoverFeature } from './context-popover.js';
@@ -18,6 +19,9 @@ import { externalModelFeature } from './external-model.js';
 import { accountTrackerFeature } from './account-tracker.js';
 import { moveConversationFeature } from './move-conversation.js';
 import { importerFeature } from './importer.js';
+import { quotaMeterFeature } from './quota-meter.js';
+import { thinkingBarFeature } from './thinking-bar.js';
+import { externalSubagentsSidebarFeature } from './external-subagents-sidebar.js';
 
 export const FEATURES = [
   createPanelFeature(),
@@ -25,6 +29,7 @@ export const FEATURES = [
   outlineFeature,
   i18nViFeature,
   composerBarFeature,
+  sidebarQuotaFeature,
   unreadBadgeFeature,
   turnTimingFeature,
   contextPopoverFeature,
@@ -39,4 +44,7 @@ export const FEATURES = [
   accountTrackerFeature,
   moveConversationFeature,
   importerFeature,
+  quotaMeterFeature,
+  thinkingBarFeature,
+  externalSubagentsSidebarFeature,
 ];

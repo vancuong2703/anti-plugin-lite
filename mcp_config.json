@@ -2,7 +2,42 @@
   "mcpServers": {
     "external": {
       "command": "node",
-      "args": ["./scripts/external-agent-mcp.mjs"]
+      "args": ["./scripts/external-agent-mcp.mjs"],
+      "timeoutSeconds": 1800,
+      "tools": {
+        "external_worker_run": {
+          "eager": true,
+          "background": "always"
+        },
+        "external_ask": {
+          "eager": true
+        },
+        "external_list_workers": {
+          "eager": true
+        }
+      }
+    },
+    "fast": {
+      "command": "node",
+      "args": ["./scripts/fast-tools-mcp.mjs"],
+      "timeoutSeconds": 120,
+      "tools": {
+        "quick_outline": {
+          "eager": true
+        },
+        "read_slices": {
+          "eager": true
+        },
+        "batch_search": {
+          "eager": true
+        },
+        "apply_edits": {
+          "eager": false
+        },
+        "run_checks": {
+          "eager": false
+        }
+      }
     }
   }
 }

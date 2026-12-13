@@ -4,8 +4,12 @@ import { getLang, tr, fmtDateTime } from '../core/i18n.js';
 import { SETTINGS_UI, localizeGroup, localizeSetting } from '../settings-ui.js';
 import { formatTokens } from '../core/format.js';
 import { navigateToConversation } from '../core/navigate.js';
-import { fmtCountdown, fmtReset, quotaRingColor } from './quota.js';
+import { calcCacheHitRate, fmtCountdown, fmtReset, quotaRingColor } from './quota.js';
 import { createImportWizard } from './import-wizard.js';
+import { createQuotaMeterUi } from './quota-meter-ui.js';
+import { brandIcon, BRAND_OPTIONS, resolveBrand } from '../core/brand-icons.js';
+import { inferContextWindow, formatContextWindow, parseContextWindowInput, SERVICE_TIERS, formatCustomHeaders } from '../../lib/model-meta.mjs';
+import { recommendAccountSwitch } from '../../lib/account-recommend.mjs';
 
 const SIDEBAR = '[role="navigation"][aria-label="Sidebar"]';
 const SETTINGS_BTN = '[data-testid="settings-button"]';
@@ -73,6 +77,32 @@ const CSS = `
 .agy-acc-ring-meta{display:flex;flex-direction:column;line-height:1.2;min-width:0}
 .agy-acc-ring-pct{font-size:var(--text-sm,12px);font-weight:500;color:var(--foreground);font-variant-numeric:tabular-nums}
 .agy-acc-ring-sub{font-size:11px;color:var(--muted-foreground);white-space:nowrap}
+:root,[data-agy-lite-panel]{--agy-hm-0:#f1f3f5;--agy-hm-1:#86b6ef;--agy-hm-2:#4a93e8;--agy-hm-3:#0b6ee0;--agy-hm-4:#003e85}
+html.dark,html.dark [data-agy-lite-panel],.dark,.dark [data-agy-lite-panel],[data-theme="dark"],[data-theme="dark"] [data-agy-lite-panel]{--agy-hm-0:#27272a;--agy-hm-1:#1f4a8a;--agy-hm-2:#1e65cc;--agy-hm-3:#4b93f5;--agy-hm-4:#93c5fd}
+.agy-stats-hdr{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.agy-stats-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+@media (max-width:720px){.agy-stats-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.agy-stats-kpi{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card,var(--muted))}
+.agy-stats-kpi-lbl{font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.agy-stats-kpi-val{font-size:20px;font-weight:600;line-height:1.2;color:var(--foreground);font-variant-numeric:tabular-nums}
+.agy-stats-kpi-sub{font-size:12px;color:var(--muted-foreground);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agy-hm-card{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card,var(--muted))}
+.agy-hm-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.agy-hm-scroll{overflow-x:auto;padding-bottom:2px}
+.agy-hm-inner{display:inline-flex;flex-direction:column;gap:5px;min-width:max-content}
+.agy-hm-grid{display:grid;grid-template-rows:repeat(7,14px);grid-auto-flow:column;grid-auto-columns:14px;gap:3px}
+.agy-hm-cell{width:14px;height:14px;border-radius:4px;border:0;padding:0;background:var(--agy-hm-0);cursor:default;transition:transform 100ms ease,outline-color 100ms ease}
+.agy-hm-cell[data-level="0"]{background:var(--agy-hm-0)}
+.agy-hm-cell[data-level="1"]{background:var(--agy-hm-1)}
+.agy-hm-cell[data-level="2"]{background:var(--agy-hm-2)}
+.agy-hm-cell[data-level="3"]{background:var(--agy-hm-3)}
+.agy-hm-cell[data-level="4"]{background:var(--agy-hm-4)}
+.agy-hm-cell:hover{transform:scale(1.14);outline:1.5px solid var(--foreground);outline-offset:1px}
+.agy-hm-months{display:grid;grid-template-rows:auto;grid-auto-columns:14px;gap:3px;font-size:12px;color:var(--muted-foreground);line-height:1.2}
+.agy-hm-month{white-space:nowrap}
+.agy-hm-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.agy-hm-legend{display:inline-flex;align-items:center;gap:4px}
+.agy-hm-legend-box{width:12px;height:12px;border-radius:3px;display:inline-block}
 `;
 
 const RING_COLOR_KEYS = new Set(['quota5hColor', 'quotaWeekColor', 'contextColor']);
@@ -86,6 +116,96 @@ function chevronIcon(expanded) {
     class: `shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`,
     'aria-hidden': 'true',
   }, svgEl('path', { d: CHEVRON_RIGHT_D }));
+}
+
+const DAY_MS = 86400000;
+const MONTH_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function parseDayUtc(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ''));
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mo - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return ms;
+}
+
+function formatDayUtc(ms) {
+  const dt = new Date(ms);
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildHeatmapModel(daily, lang) {
+  const list = Array.isArray(daily) ? daily : [];
+  const byDate = new Map();
+  let minMs = null;
+  let maxMs = null;
+  let maxTotal = 0;
+  for (const item of list) {
+    const ms = parseDayUtc(item?.date);
+    if (ms == null) continue;
+    byDate.set(item.date, item);
+    if (minMs == null || ms < minMs) minMs = ms;
+    if (maxMs == null || ms > maxMs) maxMs = ms;
+    const tot = Number(item?.total) || 0;
+    if (tot > maxTotal) maxTotal = tot;
+  }
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const endMs = maxMs != null ? Math.max(todayUtc, maxMs) : todayUtc;
+  const endDow = (new Date(endMs).getUTCDay() + 6) % 7;
+  const endWeekSunMs = endMs + (6 - endDow) * DAY_MS;
+
+  let numWeeks = 13;
+  if (minMs != null) {
+    const minDow = (new Date(minMs).getUTCDay() + 6) % 7;
+    const minWeekMonMs = minMs - minDow * DAY_MS;
+    const spanWeeks = Math.floor((endWeekSunMs - minWeekMonMs) / (7 * DAY_MS)) + 1;
+    numWeeks = Math.min(53, Math.max(13, spanWeeks));
+  }
+  const startMonMs = endWeekSunMs - (numWeeks * 7 - 1) * DAY_MS;
+
+  const cells = [];
+  for (let col = 0; col < numWeeks; col++) {
+    for (let row = 0; row < 7; row++) {
+      const ms = startMonMs + (col * 7 + row) * DAY_MS;
+      const date = formatDayUtc(ms);
+      const entry = byDate.get(date) ?? null;
+      const total = Number(entry?.total) || 0;
+      const level = total > 0 && maxTotal > 0 ? Math.min(4, Math.max(1, Math.ceil((total / maxTotal) * 4))) : 0;
+      cells.push({ date, level, total, entry });
+    }
+  }
+
+  const monthName = (m) => (lang === 'en' ? MONTH_EN[m - 1] : `Tháng ${m}`);
+  const monthLabels = [];
+  let prevMonth = -1;
+  let lastLabeledCol = -3;
+  for (let col = 0; col < numWeeks; col++) {
+    let m = new Date(startMonMs + col * 7 * DAY_MS).getUTCMonth() + 1;
+    for (let row = 0; row < 7; row++) {
+      const dt = new Date(startMonMs + (col * 7 + row) * DAY_MS);
+      if (dt.getUTCDate() === 1) { m = dt.getUTCMonth() + 1; break; }
+    }
+    if (m !== prevMonth) {
+      if (col - lastLabeledCol >= 2) {
+        monthLabels.push({ col, label: monthName(m) });
+        lastLabeledCol = col;
+      } else if (monthLabels.length === 1 && monthLabels[0].col === 0) {
+        monthLabels[0] = { col, label: monthName(m) };
+        lastLabeledCol = col;
+      }
+      prevMonth = m;
+    }
+  }
+
+  return { cells, monthLabels };
 }
 
 function shortGroupName(name) {
@@ -128,7 +248,7 @@ function makeQuotaRing(percent, color) {
 
 const NAV_GROUPS = [
   ['Agy Lite', 'Agy Lite', [['general', 'Chung', 'General'], ['ui', 'Giao diện', 'Interface'], ['data', 'Dữ liệu', 'Data'], ['agent', 'Agent', 'Agent'], ['conversation', 'Hội thoại', 'Conversations']]],
-  ['Công cụ', 'Tools', [['accounts', 'Tài khoản', 'Accounts'], ['providers', 'Nhà cung cấp API', 'API Providers'], ['stats', 'Thống kê', 'Statistics'], ['import', 'Nhập dữ liệu', 'Import']]],
+  ['Công cụ', 'Tools', [['accounts', 'Tài khoản', 'Accounts'], ['providers', 'Nhà cung cấp API', 'API Providers'], ['stats', 'Thống kê', 'Statistics'], ['quotaMeter', 'Đo giá trị quota', 'Quota Value'], ['import', 'Nhập dữ liệu', 'Import']]],
 ];
 const PAGES = {
   general: ['Chung', 'General', 'Bật hoặc tắt Agy Lite và xem trạng thái các tính năng.', 'Enable or disable Agy Lite and inspect feature status.'],
@@ -139,6 +259,7 @@ const PAGES = {
   accounts: ['Tài khoản', 'Accounts', 'Tài khoản đang đăng nhập, quota hiện tại và dự đoán hồi 100% quota của các tài khoản đã đăng xuất.', 'Current signed-in account, live quota, and 100% recovery prediction for signed-out accounts.'],
   providers: ['Nhà cung cấp API', 'API Providers', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…', 'Attach external API keys for OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
   stats: ['Thống kê', 'Statistics', 'Thống kê token theo hội thoại và toàn bộ.', 'Token usage per conversation and overall.'],
+  quotaMeter: ['Đo giá trị quota', 'Quota Value', 'Đo số $ token theo giá công khai trên 1 thanh quota (5 giờ / Tuần) cho từng tài khoản riêng biệt.', 'Measure public-API token USD value per 5-hour / weekly quota bar separately for each account.'],
   import: ['Nhập dữ liệu', 'Import data', 'Tự động quét và nhập dự án, hội thoại gốc từ Claude Code, ứng dụng ChatGPT / Codex và ChatGPT Web Export.', 'Automatically scan and import projects and native conversations from Claude Code, ChatGPT / Codex App, and ChatGPT Web Export.'],
 };
 
@@ -170,6 +291,7 @@ export function createPanelFeature() {
       let contentEl = null;
       let navEl = null;
       let importWizard = null;
+      let quotaMeterUi = null;
       let searchEl = null;
       let page = 'general';
       let query = '';
@@ -177,6 +299,7 @@ export function createPanelFeature() {
       let onKey = null;
       let openPath = null;
       let statsRange = '7d';
+      let statsTab = 'model';
       let stats = { status: 'idle', data: null, err: '' };
       let statsSeq = 0;
       let provState = { status: 'idle', providers: [], presets: [], err: '', notice: '' };
@@ -421,6 +544,12 @@ export function createPanelFeature() {
               name: existing.name,
               protocol: existing.protocol,
               baseUrl: existing.baseUrl,
+              brand: existing.brand || 'auto',
+              contextWindow: existing.contextWindow || 0,
+              contextWindowText: existing.contextWindow ? formatContextWindow(existing.contextWindow) : '',
+              modelMeta: existing.modelMeta ? JSON.parse(JSON.stringify(existing.modelMeta)) : {},
+              serviceTier: existing.serviceTier || '',
+              customHeadersText: formatCustomHeaders(existing.customHeaders),
               apiKey: '',
               hasSavedKey: existing.hasApiKey,
               apiKeyPreview: existing.apiKeyPreview || '',
@@ -436,6 +565,12 @@ export function createPanelFeature() {
               name: '',
               protocol: 'openai',
               baseUrl: 'https://api.openai.com/v1',
+              brand: 'auto',
+              contextWindow: 0,
+              contextWindowText: '',
+              modelMeta: {},
+              serviceTier: '',
+              customHeadersText: '',
               apiKey: '',
               hasSavedKey: false,
               apiKeyPreview: '',
@@ -518,6 +653,24 @@ export function createPanelFeature() {
             'data-agy-lite-prov-models': true,
             oninput: (ev) => { f.modelsText = ev.target.value ?? ''; },
           }, f.modelsText);
+          const serviceTierSel = el('select', {
+            'data-agy-lite-prov-service-tier': true,
+            disabled: f.busy,
+            class: 'h-7 px-2 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
+            onchange: (ev) => { f.serviceTier = ev?.target?.value || ''; },
+          }, SERVICE_TIERS.map((tier) => {
+            const lbl = tier || tr(lang, 'Mặc định (không gửi)', 'Default (omit)');
+            const opt = el('option', { value: tier }, lbl);
+            if ((f.serviceTier || '') === tier) opt.setAttribute('selected', '');
+            return opt;
+          }));
+          serviceTierSel.value = f.serviceTier || '';
+          const headersInput = el('textarea', {
+            class: TEXTAREA_CLS,
+            placeholder: tr(lang, 'Mỗi dòng 1 header (VD: x-custom-header: value hoặc key = "value")…', 'One header per line (e.g. x-custom-header: value or key = "value")…'),
+            'data-agy-lite-prov-headers': true,
+            oninput: (ev) => { f.customHeadersText = ev.target.value ?? ''; },
+          }, f.customHeadersText);
 
           const toggleModelChip = (m) => {
             const cur = f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean);
@@ -545,6 +698,54 @@ export function createPanelFeature() {
                 disabled: f.busy,
                 onSelect: (val) => { f.protocol = val; render(); },
               })),
+            el('div', { class: 'flex items-center justify-between gap-2' },
+              el('span', { class: 'text-sm text-muted-foreground flex items-center gap-1.5' },
+                brandIcon(resolveBrand('', f.name, f.protocol, f.brand), { size: 16 }),
+                tr(lang, 'Nhãn hiệu / Logo (tùy chọn)', 'Brand logo (optional)')),
+              selectCtl.renderTrigger({
+                key: 'provBrand',
+                value: f.brand || 'auto',
+                options: BRAND_OPTIONS.map(([id, lVi, lEn]) => [id, tr(lang, lVi, lEn), '']),
+                disabled: f.busy,
+                onSelect: (val) => { f.brand = val; render(); },
+              })),
+            el('div', { class: 'flex flex-col gap-1.5' },
+              el('div', { class: 'flex items-center justify-between gap-2' },
+                el('label', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Context Window mặc định (tùy chọn)', 'Default Context Window (optional)')),
+                el('input', {
+                  type: 'text',
+                  value: f.contextWindowText || '',
+                  placeholder: tr(lang, 'Tự động (VD: 512K)', 'Auto (e.g. 512K)'),
+                  'data-agy-lite-prov-default-ctx': true,
+                  class: 'h-7 w-32 px-2.5 rounded-lg bg-muted border border-border text-xs text-foreground text-right tabular-nums outline-none',
+                  oninput: (ev) => {
+                    const raw = String(ev?.target?.value ?? '');
+                    f.contextWindowText = raw;
+                    f.contextWindow = parseContextWindowInput(raw);
+                  },
+                })),
+              el('div', { class: 'flex flex-wrap gap-1' },
+                [
+                  [0, tr(lang, 'Tự động', 'Auto')],
+                  [32768, '32K'],
+                  [65536, '64K'],
+                  [131072, '128K'],
+                  [262144, '256K'],
+                  [524288, '512K'],
+                  [1048576, '1M'],
+                ].map(([val, lbl]) => {
+                  const active = (f.contextWindow || 0) === val;
+                  return el('button', {
+                    type: 'button',
+                    'data-agy-lite-prov-ctx-chip': String(val),
+                    class: `px-2 py-0.5 rounded-full text-xs border transition-colors cursor-pointer tabular-nums ${active ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border hover:text-foreground'}`,
+                    onclick: () => {
+                      f.contextWindow = val;
+                      f.contextWindowText = val > 0 ? lbl : '';
+                      render();
+                    },
+                  }, lbl);
+                }))),
             el('div', { class: 'flex flex-col gap-1' }, el('label', { class: 'text-sm text-muted-foreground' }, 'Base URL'), urlInput),
             el('div', { class: 'flex flex-col gap-1' },
               el('label', { class: 'text-sm text-muted-foreground' }, 'API Key'),
@@ -554,6 +755,13 @@ export function createPanelFeature() {
                   type: 'button', class: C.btnGhost,
                   onclick: () => { f.showKey = !f.showKey; render(); },
                 }, f.showKey ? tr(lang, 'Ẩn', 'Hide') : tr(lang, 'Hiện', 'Show')))),
+            el('div', { class: 'flex items-center justify-between gap-2' },
+              el('span', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Service Tier (Responses API, tùy chọn)', 'Service Tier (Responses API, optional)')),
+              serviceTierSel),
+            el('div', { class: 'flex flex-col gap-1' },
+              el('label', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Custom HTTP Headers (tùy chọn)', 'Custom HTTP Headers (optional)')),
+              headersInput,
+              el('span', { class: 'text-[11px] text-muted-foreground' }, tr(lang, 'Hỗ trợ dạng Key: Value, key = "value" hoặc { ... }. Không dùng cho Authorization/API Key.', 'Supports Key: Value, key = "value", or { ... }. Do not put Authorization/API keys here.'))),
             el('div', { class: 'flex flex-col gap-1' },
               el('div', { class: 'flex items-center justify-between gap-2' },
                 el('label', { class: 'text-sm text-muted-foreground' }, tr(lang, 'Danh sách Model', 'Models')),
@@ -562,9 +770,24 @@ export function createPanelFeature() {
                   onclick: async () => {
                     f.busy = true; f.msg = tr(lang, 'Đang tải danh sách model…', 'Fetching models…'); f.msgTone = 'info'; render();
                     try {
-                      const r = await rpc.call('providers.models', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey });
+                      const r = await rpc.call('providers.models', {
+                        id: f.id || undefined,
+                        protocol: f.protocol,
+                        baseUrl: f.baseUrl,
+                        apiKey: f.apiKey,
+                        customHeaders: f.customHeadersText,
+                        serviceTier: f.serviceTier,
+                      });
                       if (r?.ok) {
                         f.fetchedModels = r.models || [];
+                        if (r.modelMeta && typeof r.modelMeta === 'object') {
+                          f.modelMeta = { ...(f.modelMeta || {}) };
+                          for (const [mk, mv] of Object.entries(r.modelMeta)) {
+                            if (mv?.contextWindow && !f.modelMeta[mk]?.contextWindow) {
+                              f.modelMeta[mk] = { ...(f.modelMeta[mk] || {}), contextWindow: mv.contextWindow };
+                            }
+                          }
+                        }
                         if (!f.modelsText.trim() && f.fetchedModels.length) f.modelsText = f.fetchedModels.slice(0, 10).join('\n');
                         f.msg = tr(lang, `Đã tải ${f.fetchedModels.length} model.`, `Fetched ${f.fetchedModels.length} models.`); f.msgTone = 'ok';
                       } else {
@@ -583,6 +806,74 @@ export function createPanelFeature() {
                       class: `px-2 py-0.5 rounded-full text-sm border transition-colors cursor-pointer ${selectedModels.has(m) ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border hover:text-foreground'}`,
                       onclick: () => toggleModelChip(m),
                     }, m)))
+                : null,
+              selectedModels.size > 0
+                ? el('div', { class: 'flex flex-col gap-1.5 pt-2 border-t border-border mt-1', 'data-agy-lite-prov-model-meta': true },
+                    el('div', { class: 'flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground px-0.5' },
+                      el('span', { class: 'flex-1' }, tr(lang, 'Tùy chỉnh từng model', 'Per-model overrides')),
+                      el('div', { class: 'flex items-center gap-1.5 shrink-0' },
+                        el('span', { class: 'w-20 text-right' }, 'Context'),
+                        el('span', { class: 'w-[76px] text-center' }, 'Thinking'),
+                        el('span', { class: 'w-[90px] text-center' }, tr(lang, 'Kiểu gửi', 'Protocol')))),
+                    ...[...selectedModels].slice(0, 12).map((m) => {
+                      const meta = f.modelMeta?.[m] || {};
+                      const bId = resolveBrand(m, f.name, f.protocol, meta.brand || f.brand || '');
+                      const autoCtx = formatContextWindow(f.contextWindow || inferContextWindow(m)) || '128K';
+                      const curCtxVal = meta.contextWindow ? formatContextWindow(meta.contextWindow) : '';
+                      const setMeta = (patch) => {
+                        f.modelMeta = { ...(f.modelMeta || {}), [m]: { ...(f.modelMeta?.[m] || {}), ...patch } };
+                      };
+                      const ctxInp = el('input', {
+                        type: 'text',
+                        value: curCtxVal,
+                        placeholder: autoCtx,
+                        title: tr(lang, 'Context window (VD: 128K, 256K, 1M)', 'Context window (e.g. 128K, 256K, 1M)'),
+                        'data-agy-lite-prov-ctx': m,
+                        class: 'h-7 w-20 px-2 rounded-lg bg-muted border border-border text-xs text-foreground text-right tabular-nums outline-none',
+                        oninput: (ev) => {
+                          const raw = String(ev?.target?.value ?? '');
+                          const parsed = parseContextWindowInput(raw);
+                          setMeta({ contextWindow: parsed || undefined });
+                        },
+                      });
+                      const presetSel = el('select', {
+                        'data-agy-lite-prov-think-preset': m,
+                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
+                        onchange: (ev) => { setMeta({ thinkingPreset: ev?.target?.value || 'auto' }); },
+                      }, [
+                        ['auto', tr(lang, 'Tự động', 'Auto')],
+                        ['5-step', tr(lang, '5 mốc (có xhigh)', '5 stops (incl. xhigh)')],
+                        ['4-step', tr(lang, '4 mốc', '4 stops')],
+                        ['2-step', tr(lang, 'Bật/Tắt', '2 stops')],
+                        ['none', tr(lang, 'Không thinking', 'No thinking')],
+                      ].map(([v, l]) => {
+                        const o = el('option', { value: v }, l);
+                        if ((meta.thinkingPreset || 'auto') === v) o.setAttribute('selected', '');
+                        return o;
+                      }));
+                      presetSel.value = meta.thinkingPreset || 'auto';
+                      const styleSel = el('select', {
+                        'data-agy-lite-prov-think-style': m,
+                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
+                        onchange: (ev) => { setMeta({ thinkingStyle: ev?.target?.value || 'auto' }); },
+                      }, [
+                        ['auto', tr(lang, 'Tự động', 'Auto')],
+                        ['qwen', 'Qwen / vLLM'],
+                        ['openai', 'OpenAI'],
+                        ['anthropic', 'Anthropic'],
+                        ['gemini', 'Gemini'],
+                      ].map(([v, l]) => {
+                        const o = el('option', { value: v }, l);
+                        if ((meta.thinkingStyle || 'auto') === v) o.setAttribute('selected', '');
+                        return o;
+                      }));
+                      styleSel.value = meta.thinkingStyle || 'auto';
+                      return el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
+                        el('span', { class: 'flex items-center gap-1.5 min-w-0 flex-1' },
+                          brandIcon(bId, { size: 15 }),
+                          el('span', { class: 'truncate text-foreground font-medium' }, m)),
+                        el('div', { class: 'flex items-center gap-1.5 shrink-0' }, ctxInp, presetSel, styleSel));
+                    }))
                 : null),
             f.msg ? el('div', {
               class: 'text-sm',
@@ -596,7 +887,15 @@ export function createPanelFeature() {
                   f.busy = true; f.msg = tr(lang, 'Đang kiểm tra kết nối…', 'Testing connection…'); f.msgTone = 'info'; render();
                   try {
                     const firstModel = f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).find(Boolean) || '';
-                    const r = await rpc.call('providers.test', { id: f.id || undefined, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey, model: firstModel });
+                    const r = await rpc.call('providers.test', {
+                      id: f.id || undefined,
+                      protocol: f.protocol,
+                      baseUrl: f.baseUrl,
+                      apiKey: f.apiKey,
+                      model: firstModel,
+                      customHeaders: f.customHeadersText,
+                      serviceTier: f.serviceTier,
+                    });
                     if (r?.ok) {
                       f.msg = tr(lang, `Kết nối thành công (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} model).`, `Connected (${r.latencyMs ?? 0}ms · ${r.modelsCount ?? 0} models).`); f.msgTone = 'ok';
                     } else {
@@ -620,6 +919,11 @@ export function createPanelFeature() {
                       baseUrl: f.baseUrl,
                       apiKey: f.apiKey,
                       models: f.modelsText,
+                      brand: f.brand && f.brand !== 'auto' ? f.brand : '',
+                      contextWindow: f.contextWindow || 0,
+                      modelMeta: f.modelMeta || {},
+                      serviceTier: f.serviceTier || '',
+                      customHeaders: f.customHeadersText,
                     });
                     if (!r?.ok) {
                       f.msg = r?.error || tr(lang, 'Không lưu được nhà cung cấp.', 'Failed to save provider.'); f.msgTone = 'error'; f.busy = false; render();
@@ -627,7 +931,11 @@ export function createPanelFeature() {
                     }
                     provForm = null;
                     provState.notice = tr(lang, `Đã lưu nhà cung cấp "${r.provider.name}".`, `Saved provider "${r.provider.name}".`);
-                    if (!settings.externalDefaultModel && r.provider.models?.length) {
+                    try {
+                      const Ev = globalThis.CustomEvent;
+                      if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:providers-updated'));
+                    } catch { /* ignore */ }
+                    if (r.provider?.enabled !== false && !settings.externalDefaultModel && r.provider?.models?.length) {
                       await change({ externalDefaultModel: `${r.provider.id}::${r.provider.models[0]}` });
                     }
                     loadProviders();
@@ -644,8 +952,62 @@ export function createPanelFeature() {
         } else {
           const rows = provState.providers.length
             ? provState.providers.map((p) => {
-                const sub = `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)} · ${(p.models || []).length} model · ${p.hasApiKey ? `Key ${p.apiKeyPreview}` : tr(lang, 'Không cần key', 'No key required')}`;
-                return rowEl(p.name, sub, el('div', { class: 'flex items-center gap-1' },
+                const provOn = p.enabled !== false;
+                const ctxTag = p.contextWindow ? ` · ${formatContextWindow(p.contextWindow)}` : '';
+                const tierTag = p.serviceTier ? ` · ${p.serviceTier}` : '';
+                const hdrCount = p.customHeaders ? Object.keys(p.customHeaders).length : 0;
+                const hdrTag = hdrCount ? ` · ${hdrCount} header` : '';
+                const sub = `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)} · ${(p.models || []).length} model${ctxTag}${tierTag}${hdrTag} · ${p.hasApiKey ? `Key ${p.apiKeyPreview}` : tr(lang, 'Không cần key', 'No key required')}`;
+                const bId = resolveBrand(p.models?.[0] || '', p.name, p.protocol, p.brand || '');
+                const labelWithIcon = el('span', { class: 'inline-flex items-center gap-1.5 min-w-0' },
+                  brandIcon(bId, { size: 16 }),
+                  el('span', { class: 'truncate' }, p.name),
+                  !provOn ? el('span', { class: C.badge, 'data-agy-lite-prov-disabled-badge': p.id }, tr(lang, 'Đang tắt', 'Disabled')) : null);
+                const provToggle = el('button', {
+                  type: 'button',
+                  role: 'switch',
+                  'aria-checked': provOn ? 'true' : 'false',
+                  'aria-label': provOn ? tr(lang, `Tắt ${p.name}`, `Disable ${p.name}`) : tr(lang, `Bật ${p.name}`, `Enable ${p.name}`),
+                  title: provOn ? tr(lang, 'Đang bật — bấm để tắt provider này', 'Enabled — click to disable this provider') : tr(lang, 'Đang tắt — bấm để bật lại provider này', 'Disabled — click to enable this provider'),
+                  'data-agy-lite-prov-toggle': p.id,
+                  class: `${C.sw} ${provOn ? 'bg-primary' : 'bg-secondary'} cursor-pointer mr-1`,
+                  onclick: async () => {
+                    const nextEnabled = !provOn;
+                    try {
+                      const r = await rpc.call('providers.upsert', {
+                        id: p.id,
+                        name: p.name,
+                        protocol: p.protocol,
+                        baseUrl: p.baseUrl,
+                        enabled: nextEnabled,
+                      });
+                      if (!r?.ok) {
+                        provState.notice = r?.error || tr(lang, 'Không đổi được trạng thái nhà cung cấp.', 'Failed to update provider state.');
+                        render();
+                        return;
+                      }
+                      provState.notice = nextEnabled
+                        ? tr(lang, `Đã bật nhà cung cấp "${p.name}".`, `Enabled provider "${p.name}".`)
+                        : tr(lang, `Đã tắt nhà cung cấp "${p.name}".`, `Disabled provider "${p.name}".`);
+                      try {
+                        const Ev = globalThis.CustomEvent;
+                        if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:providers-updated'));
+                      } catch { /* ignore */ }
+                      if (!nextEnabled && (settings.externalDefaultModel || '').startsWith(`${p.id}::`)) {
+                        const fallbackProv = provState.providers.find((x) => x.id !== p.id && x.enabled !== false && x.models?.length);
+                        await change({ externalDefaultModel: fallbackProv ? `${fallbackProv.id}::${fallbackProv.models[0]}` : '' });
+                      } else if (nextEnabled && !settings.externalDefaultModel && p.models?.length) {
+                        await change({ externalDefaultModel: `${p.id}::${p.models[0]}` });
+                      }
+                      loadProviders();
+                    } catch (e) {
+                      provState.notice = String(e?.message ?? e);
+                      render();
+                    }
+                  },
+                }, el('span', { class: C.knob, style: `transform: translateX(${provOn ? 24 : 4}px)` }));
+                return rowEl(labelWithIcon, sub, el('div', { class: 'flex items-center gap-1' },
+                  provToggle,
                   el('button', {
                     type: 'button', class: C.btnGhost, 'data-agy-lite-prov-test-row': p.id,
                     onclick: async () => {
@@ -671,10 +1033,14 @@ export function createPanelFeature() {
                         settings = { ...settings, externalDefaultModel: '' };
                         applySettings?.(settings);
                       }
+                      try {
+                        const Ev = globalThis.CustomEvent;
+                        if (typeof Ev === 'function') document.dispatchEvent(new Ev('agy-lite:providers-updated'));
+                      } catch { /* ignore */ }
                       provState.notice = tr(lang, `Đã xóa nhà cung cấp "${p.name}".`, `Removed provider "${p.name}".`);
                       loadProviders();
                     },
-                  }, tr(lang, 'Xóa', 'Delete'))), { id: `prov-${p.id}` });
+                  }, tr(lang, 'Xóa', 'Delete'))), { id: `prov-${p.id}`, off: !provOn });
               })
             : [textRow(tr(lang, 'Chưa có nhà cung cấp nào. Bấm "+ Thêm nhà cung cấp" để gắn API key.', 'No providers yet. Click "+ Add provider" above to configure an API key.'), 0)];
           out.push(section(tr(lang, 'Danh sách nhà cung cấp', 'Configured providers'), rows));
@@ -682,11 +1048,14 @@ export function createPanelFeature() {
 
         const modelOptions = [['', tr(lang, 'Chưa chọn', 'Not set'), tr(lang, 'Không chỉ định model API ngoài mặc định.', 'No default external API model selected.')]];
         for (const p of provState.providers) {
+          if (p.enabled === false) continue;
           for (const m of (p.models || [])) {
             modelOptions.push([`${p.id}::${m}`, `${p.name} / ${m}`, `${PROTOCOL_LABELS[p.protocol] || p.protocol} · ${hostOf(p.baseUrl)}`]);
           }
         }
         const modeDef = SETTINGS_UI.find((x) => x.key === 'externalMode');
+        const nativeMenuDef = SETTINGS_UI.find((x) => x.key === 'externalInNativeMenu');
+        const thinkDef = SETTINGS_UI.find((x) => x.key === 'externalThinkingLevel');
         const permDef = SETTINGS_UI.find((x) => x.key === 'externalPermission');
         out.push(section(tr(lang, 'Sử dụng model API ngoài', 'External model usage'), [
           rowEl(
@@ -701,6 +1070,8 @@ export function createPanelFeature() {
               descId: did,
               onSelect: (val) => change({ externalDefaultModel: val }),
             }), { id: 'ext-default-model' }),
+          nativeMenuDef ? settingRow(nativeMenuDef) : null,
+          thinkDef ? settingRow(thinkDef) : null,
           modeDef ? settingRow(modeDef) : null,
           permDef ? settingRow(permDef) : null,
         ].filter(Boolean)));
@@ -732,6 +1103,19 @@ export function createPanelFeature() {
         section,
         rowEl,
         searchIcon,
+        closeIcon,
+        chevronIcon,
+      });
+
+      quotaMeterUi = createQuotaMeterUi({
+        rpc,
+        getLang: () => L(),
+        getSettings: () => settings,
+        onEnableQuotaMeter: () => change({ quotaMeter: true }),
+        C,
+        INPUT_CLS,
+        section,
+        rowEl,
         closeIcon,
         chevronIcon,
       });
@@ -784,6 +1168,7 @@ export function createPanelFeature() {
             history: Array.isArray(data?.history) ? data.history : [],
             readyCount: Number(data?.readyCount) || 0,
             globalResets: Array.isArray(data?.globalResets) ? data.globalResets : [],
+            recommendation: data?.recommendation ?? null,
             err: '',
           };
           render();
@@ -900,6 +1285,103 @@ export function createPanelFeature() {
           return out;
         }
 
+        // Quota-based account switch recommendation
+        const copyEmailBtn = (email, viLbl = 'Sao chép email', enLbl = 'Copy email') => {
+          const defaultTxt = tr(lang, viLbl, enLbl);
+          const btn = el('button', {
+            type: 'button',
+            class: C.btn,
+            'data-agy-lite-copy-email': email,
+            onclick: () => {
+              try { void globalThis.navigator?.clipboard?.writeText?.(email); } catch { /* ignore */ }
+              btn.textContent = tr(lang, 'Đã chép!', 'Copied!');
+              setTimeout(() => { btn.textContent = defaultTxt; }, 1500);
+            },
+          }, defaultTxt);
+          return btn;
+        };
+
+        const rec = settings.accountSwitchRecommend !== false
+          ? (accState.recommendation ?? recommendAccountSwitch({ active: accState.active, history: accState.history }))
+          : null;
+        const topRecommendedEmail = rec ? (rec.recommended?.email || rec.bestAlternative?.email || '') : '';
+
+        if (rec) {
+          if (rec.shouldSwitch && rec.recommended) {
+            const c = rec.recommended;
+            const isHigh = rec.urgency === 'high';
+            const badgeStyle = isHigh
+              ? 'background:rgba(245,158,11,0.18);color:#f59e0b;border-color:rgba(245,158,11,0.35);'
+              : 'background:rgba(34,197,94,0.16);color:#22c55e;border-color:rgba(34,197,94,0.3);';
+            const badgeTxt = isHigh
+              ? tr(lang, 'Nên đổi ngay', 'Switch now')
+              : rec.urgency === 'sign_in'
+                ? tr(lang, 'Đề xuất đăng nhập', 'Suggested sign-in')
+                : tr(lang, 'Gợi ý đổi', 'Suggested');
+            const grpTag = rec.activeGroupName ? ` (${shortGroupName(rec.activeGroupName)})` : '';
+            const winDetail = (c.target5h != null && c.targetWeekly != null)
+              ? ` [5h: ${c.target5h}% · ${tr(lang, 'Tuần', 'Wk')}: ${c.targetWeekly}%]`
+              : '';
+            const detailLine = rec.activeUsable != null
+              ? tr(
+                  lang,
+                  `Tài khoản hiện tại còn ${rec.activeUsable}%${grpTag} · ${c.email} đang có ${c.targetUsable}% (+${rec.gainPercent}%)${winDetail}.`,
+                  `Current account is at ${rec.activeUsable}%${grpTag} · ${c.email} has ${c.targetUsable}% (+${rec.gainPercent}%)${winDetail}.`,
+                )
+              : tr(
+                  lang,
+                  `${c.email} đang có ${c.targetUsable}% quota khả dụng${winDetail} — sẵn sàng đăng nhập.`,
+                  `${c.email} has ${c.targetUsable}% usable quota${winDetail} — ready to sign in.`,
+                );
+            out.push(section(tr(lang, 'Đề xuất tài khoản tiếp theo', 'Recommended account'), [
+              el('div', {
+                class: 'p-3 flex items-start justify-between gap-3',
+                'data-agy-lite-account-recommend': c.email,
+                'data-urgency': rec.urgency,
+              },
+              el('div', { class: 'flex flex-col gap-1 min-w-0' },
+                el('div', { class: 'flex items-center flex-wrap gap-1.5 min-w-0' },
+                  el('span', { class: 'font-medium truncate' }, c.email),
+                  c.planName ? el('span', { class: C.badge }, c.planName) : null,
+                  el('span', { class: C.badge, style: badgeStyle }, badgeTxt)),
+                el('span', { class: 'text-sm text-muted-foreground' }, detailLine)),
+              el('div', { class: 'flex items-center gap-1.5 shrink-0' },
+                copyEmailBtn(c.email))),
+            ]));
+          } else if (rec.reasonCode === 'all_low_wait_reset' && rec.soonestRecovery) {
+            const sr = rec.soonestRecovery;
+            const cd = sr.fullReadyAtIso ? fmtCountdown(sr.fullReadyAtIso, now, lang) : '';
+            const clk = sr.fullReadyAtIso ? fmtReset(sr.fullReadyAtIso) : '';
+            out.push(section(tr(lang, 'Đề xuất tài khoản tiếp theo', 'Recommended account'), [
+              el('div', {
+                class: 'p-3 flex items-center justify-between gap-3',
+                'data-agy-lite-account-recommend': sr.email,
+                'data-urgency': 'wait',
+              },
+              el('span', { class: 'text-sm text-muted-foreground min-w-0 flex-1' }, tr(
+                lang,
+                `Tất cả tài khoản đã lưu đều đang thấp quota · ${sr.email} sẽ hồi 100% sớm nhất${cd ? ` sau ${cd}` : ''}${clk ? ` (lúc ${clk})` : ''}.`,
+                `All saved accounts are low on quota · ${sr.email} recovers to 100% soonest${cd ? ` in ${cd}` : ''}${clk ? ` (at ${clk})` : ''}.`,
+              )),
+              copyEmailBtn(sr.email)),
+            ]));
+          } else if (!rec.shouldSwitch && rec.bestAlternative) {
+            const b = rec.bestAlternative;
+            out.push(section(tr(lang, 'Đề xuất tài khoản tiếp theo', 'Recommended account'), [
+              el('div', {
+                class: 'py-2 px-3 flex items-center justify-between gap-3',
+                'data-agy-lite-account-recommend': b.email,
+                'data-urgency': 'backup',
+              },
+              el('div', { class: 'flex items-center flex-wrap gap-1.5 min-w-0 text-sm' },
+                el('span', { class: 'text-muted-foreground' }, tr(lang, 'Dự phòng tốt nhất:', 'Best backup:')),
+                el('span', { class: 'font-medium text-foreground truncate' }, b.email),
+                el('span', { class: C.badge }, `${b.targetUsable}%`)),
+              copyEmailBtn(b.email)),
+            ]));
+          }
+        }
+
         // Current signed-in account
         const act = accState.active;
         const activeCard = act
@@ -914,7 +1396,14 @@ export function createPanelFeature() {
                       style: 'background:rgba(34,197,94,0.16);color:#22c55e;border-color:rgba(34,197,94,0.3);',
                     }, tr(lang, 'Đang dùng', 'Active'))),
                   act.name ? el('span', { class: 'text-sm text-muted-foreground truncate' }, act.name) : null),
-                act.quotaUpdatedAt ? el('span', { class: 'text-sm text-muted-foreground shrink-0' }, `${tr(lang, 'Cập nhật', 'Updated')} ${fmtDateTime(act.quotaUpdatedAt)}`) : null),
+                el('div', { class: 'flex items-center gap-2 shrink-0' },
+                  act.quotaUpdatedAt ? el('span', { class: 'text-sm text-muted-foreground shrink-0' }, `${tr(lang, 'Cập nhật', 'Updated')} ${fmtDateTime(act.quotaUpdatedAt)}`) : null,
+                  el('button', {
+                    type: 'button',
+                    class: C.btn,
+                    'data-agy-lite-account-meter': act.email,
+                    onclick: () => quotaMeterUi?.openModal(act.email, 'overview'),
+                  }, tr(lang, 'Đo $', 'Value $')))),
               ...renderQuotaGroups(act.groups, { signedOut: false, lang }))]
           : [textRow(tr(lang, 'Chưa đăng nhập tài khoản nào.', 'No account currently signed in.'), 0)];
         out.push(section(tr(lang, 'Tài khoản hiện tại', 'Current account'), activeCard));
@@ -1014,18 +1503,33 @@ export function createPanelFeature() {
                       ? el('span', { class: C.badge, style: 'background:rgba(34,197,94,0.16);color:#22c55e;border-color:rgba(34,197,94,0.3);' }, tr(lang, 'Sẵn sàng', 'Ready'))
                       : isRecovering
                         ? el('span', { class: C.badge, style: 'background:rgba(245,158,11,0.18);color:#f59e0b;border-color:rgba(245,158,11,0.32);' }, tr(lang, 'Đang hồi', 'Recovering'))
-                        : null),
+                        : null,
+                    (topRecommendedEmail && a.email === topRecommendedEmail)
+                      ? el('span', {
+                          class: C.badge,
+                          'data-agy-lite-recommended-badge': a.email,
+                          style: 'background:rgba(59,130,246,0.16);color:#3b82f6;border-color:rgba(59,130,246,0.32);',
+                        }, tr(lang, '★ Đề xuất', '★ Recommended'))
+                      : null),
                   el('span', { class: 'text-sm text-muted-foreground' }, summaryLine),
                   a.signedOutAt ? el('span', { class: 'text-sm text-muted-foreground' }, `${tr(lang, 'Đăng xuất lúc', 'Signed out at')} ${fmtDateTime(a.signedOutAt)}`) : null),
-                el('button', {
-                  type: 'button',
-                  class: C.btn,
-                  'data-agy-lite-account-del': a.email,
-                  onclick: async () => {
-                    await rpc.call('accounts.remove', { email: a.email });
-                    loadAccounts();
-                  },
-                }, tr(lang, 'Xóa', 'Remove'))),
+                el('div', { class: 'flex items-center gap-1.5 shrink-0' },
+                  copyEmailBtn(a.email, 'Chép email', 'Copy'),
+                  el('button', {
+                    type: 'button',
+                    class: C.btn,
+                    'data-agy-lite-account-meter': a.email,
+                    onclick: () => quotaMeterUi?.openModal(a.email, 'overview'),
+                  }, tr(lang, 'Đo $', 'Value $')),
+                  el('button', {
+                    type: 'button',
+                    class: C.btn,
+                    'data-agy-lite-account-del': a.email,
+                    onclick: async () => {
+                      await rpc.call('accounts.remove', { email: a.email });
+                      loadAccounts();
+                    },
+                  }, tr(lang, 'Xóa', 'Remove')))),
               ...renderQuotaGroups(a.groups, { signedOut: true, lang }));
             })
           : [textRow(tr(lang, 'Chưa có tài khoản đã đăng xuất nào được lưu.', 'No signed-out accounts recorded yet.'), 0)];
@@ -1042,27 +1546,137 @@ export function createPanelFeature() {
           ranges.map(([v, t]) => el('button', { type: 'button', 'data-agy-lite-range': v, 'data-pressed': v === statsRange ? '' : null, 'aria-pressed': v === statsRange ? 'true' : 'false',
             class: v === statsRange ? C.segActive : C.segIdle,
             onclick: () => { if (v === statsRange) return; statsRange = v; loadStats(); render(); } }, t)));
-        const out = [picker];
+        const d = stats.data ?? {};
+        const headerRow = el('div', { class: 'agy-stats-hdr' },
+          picker,
+          d.machineCumulative
+            ? el('span', { class: C.badge, style: 'font-size:12px', 'data-agy-lite-cumulative': true }, tr(lang, 'Cộng dồn trên máy', 'Machine cumulative'))
+            : null);
+        const out = [headerRow];
         if (stats.status === 'loading' || stats.status === 'idle') { out.push(muted(tr(lang, 'Đang quét…', 'Scanning…'))); return out; }
         if (stats.status === 'error') { out.push(muted(`${tr(lang, 'Lỗi', 'Error')}: ${stats.err}`)); return out; }
-        const d = stats.data ?? {};
+
         const t = d.totals ?? {};
-        out.push(section(tr(lang, 'Tổng', 'Totals'), [
-          [tr(lang, 'Đầu vào', 'Input'), formatTokens(t.input)],
-          [tr(lang, 'Đầu ra', 'Output'), formatTokens(t.output)],
-          ['Cache', formatTokens(t.cacheRead)],
-          [tr(lang, 'Tổng', 'Total'), formatTokens(t.total)],
-          [tr(lang, 'Số request', 'Requests'), String(t.requests ?? 0)],
-        ].map(([l, v], i) => rowEl(l, '', el('span', { class: 'text-secondary-foreground' }, v), { id: `st${i}` }))));
-        const convs = (d.conversations ?? []).slice(0, 10);
-        out.push(section(tr(lang, 'Tốn nhiều token nhất', 'Top token conversations'), convs.length
-          ? convs.map((c, i) => el('div', { 'data-agy-lite-conv': c.id, class: 'cursor-pointer hover:bg-secondary', onclick: () => { close(); navigateToConversation(ctx.caps?.router ?? null, c.id); } },
-              rowEl(convTitle(c.id), '', el('span', { class: 'text-secondary-foreground' }, formatTokens(c.total)), { id: `sc${i}` })))
-          : [textRow(tr(lang, 'Không có.', 'None.'), 0)]));
+        const hitRate = typeof d.cacheHitRate === 'number' && Number.isFinite(d.cacheHitRate)
+          ? d.cacheHitRate
+          : calcCacheHitRate(t.input, t.cacheRead);
+        const hitText = hitRate !== null ? `${hitRate}%` : '0%';
+        const dailyList = Array.isArray(d.daily) ? d.daily : [];
+        const activeDays = typeof d.activeDays === 'number' && Number.isFinite(d.activeDays)
+          ? d.activeDays
+          : dailyList.filter((x) => (Number(x?.total) || 0) > 0).length;
+        const srcTotal = (v) => (typeof v === 'number' ? v : (Number(v?.total) || 0));
+        const extTokens = srcTotal(d.bySource?.external);
+        const natTokens = srcTotal(d.bySource?.native);
+        const daysSub = extTokens > 0
+          ? tr(lang, `Native ${formatTokens(natTokens)} · API ngoài ${formatTokens(extTokens)}`, `Native ${formatTokens(natTokens)} · External ${formatTokens(extTokens)}`)
+          : (d.sourcesTracked > 0 ? tr(lang, `${d.sourcesTracked} nguồn cộng dồn`, `${d.sourcesTracked} cumulative sources`) : tr(lang, 'Ngày có phát sinh token', 'Days with token usage'));
+
+        const kpiCard = (lbl, val, sub, attr) => el('div', { class: 'agy-stats-kpi', 'data-agy-lite-kpi': attr },
+          el('span', { class: 'agy-stats-kpi-lbl' }, lbl),
+          el('span', { class: 'agy-stats-kpi-val' }, val),
+          el('span', { class: 'agy-stats-kpi-sub' }, sub));
+
+        out.push(el('div', { class: 'agy-stats-kpis', 'data-agy-lite-kpis': true },
+          kpiCard(tr(lang, 'Tổng', 'Total'), formatTokens(t.total), `${tr(lang, 'Số request', 'Requests')}: ${t.requests ?? 0}`, 'total'),
+          kpiCard('Cache Hit', hitText, `Cache: ${formatTokens(t.cacheRead)}`, 'cache'),
+          kpiCard(tr(lang, 'Đầu vào / Đầu ra', 'Input / Output'), `${formatTokens(t.input)} / ${formatTokens(t.output)}`,
+            t.requests > 0 ? `${formatTokens(Math.round((Number(t.total) || 0) / t.requests))}/req` : tr(lang, 'Token xử lý', 'Processed tokens'), 'io'),
+          kpiCard(tr(lang, 'Ngày hoạt động', 'Active days'), String(activeDays), daysSub, 'days')));
+
+        const hm = buildHeatmapModel(dailyList, lang);
+        const defaultReadout = activeDays > 0
+          ? tr(lang, `${activeDays} ngày hoạt động · Di chuột vào ô để xem chi tiết`, `${activeDays} active days · Hover a cell for daily details`)
+          : tr(lang, 'Di chuột vào ô để xem chi tiết ngày', 'Hover a cell for daily details');
+        const readoutEl = el('span', { 'data-agy-lite-hm-readout': true }, defaultReadout);
+        const cellDetail = (c) => {
+          if (!c.entry || c.total <= 0) return `${c.date} · 0 token`;
+          const e = c.entry;
+          const eHit = typeof e.cacheHitRate === 'number' && Number.isFinite(e.cacheHitRate)
+            ? e.cacheHitRate
+            : calcCacheHitRate(e.input, e.cacheRead);
+          const hitPart = eHit !== null ? ` · ${eHit}% cache hit` : '';
+          const reqPart = e.requests != null ? ` · ${e.requests} ${tr(lang, 'lượt', 'req')}` : '';
+          return `${c.date} · ${formatTokens(c.total)} (${formatTokens(e.input)} in / ${formatTokens(e.output)} out${hitPart})${reqPart}`;
+        };
+
+        const hmGrid = el('div', { class: 'agy-hm-grid', onmouseleave: () => { readoutEl.textContent = defaultReadout; } },
+          hm.cells.map((c) => {
+            const tip = cellDetail(c);
+            return el('button', {
+              type: 'button',
+              class: 'agy-hm-cell',
+              'data-agy-lite-hm-cell': c.date,
+              'data-level': String(c.level),
+              title: tip,
+              'aria-label': tip,
+              onmouseenter: () => { readoutEl.textContent = tip; },
+              onfocus: () => { readoutEl.textContent = tip; },
+            });
+          }));
+        const hmMonths = el('div', { class: 'agy-hm-months', 'data-agy-lite-hm-months': true },
+          hm.monthLabels.map((m) => el('span', { class: 'agy-hm-month', style: `grid-row:1;grid-column:${m.col + 1}` }, m.label)));
+        const legend = el('div', { class: 'agy-hm-legend' },
+          el('span', {}, tr(lang, 'Ít', 'Less')),
+          ...[0, 1, 2, 3, 4].map((lvl) => el('span', { class: 'agy-hm-legend-box', style: `background:var(--agy-hm-${lvl})`, 'data-level': String(lvl) })),
+          el('span', {}, tr(lang, 'Nhiều', 'More')));
+
+        out.push(el('div', { class: 'agy-hm-card', 'data-agy-lite-heatmap': true },
+          el('div', { class: 'agy-hm-top' },
+            el('span', { class: 'text-sm font-medium text-foreground' }, tr(lang, 'Biểu đồ hoạt động theo ngày', 'Daily token activity')),
+            legend),
+          el('div', { class: 'agy-hm-scroll' },
+            el('div', { class: 'agy-hm-inner' }, hmGrid, hmMonths)),
+          el('div', { class: 'agy-hm-foot' }, readoutEl)));
+
+        const groups = {
+          model: ['Model', d.byModel], account: [tr(lang, 'Tài khoản', 'Account'), d.byAccount],
+          provider: ['API', d.byProvider], project: [tr(lang, 'Dự án', 'Project'), d.byProject],
+        };
+        const tabs = el('div', { class: C.segWrap, 'data-slot': 'toggle-group', 'data-agy-lite-stats-tabs': true, style: 'width:fit-content;max-width:100%;flex-wrap:wrap' },
+          Object.entries(groups).map(([key, [label, items]]) => el('button', {
+            type: 'button', class: statsTab === key ? C.segActive : C.segIdle,
+            'data-agy-lite-stats-tab': key, 'aria-pressed': String(statsTab === key),
+            'data-pressed': statsTab === key ? '' : null,
+            onclick: () => { statsTab = key; render(); },
+          }, label, el('span', { class: C.badge, style: 'font-size:12px' }, String(Array.isArray(items) ? items.length : 0)))));
+        const items = Array.isArray(groups[statsTab][1]) ? groups[statsTab][1] : [];
+        const labelFor = (item) => {
+          if (!item.key || item.key === '__unknown__') return tr(lang, 'Chưa rõ', 'Unknown');
+          if (item.key === '__other__') return tr(lang, 'Khác', 'Other');
+          if (statsTab === 'account' && item.key === '__external__') return tr(lang, 'API ngoài (0 quota Agy)', 'External API (0 Agy quota)');
+          if (statsTab === 'project' && item.key === '__none__') return tr(lang, 'Ngoài dự án', 'Outside project');
+          if (statsTab === 'provider' && item.key === 'native') return tr(lang, 'Antigravity (Gốc)', 'Antigravity (Native)');
+          return item.label || item.key;
+        };
+        const rows = items.map((item) => {
+          const share = Math.max(0, Math.min(100, Number.isFinite(item.share) ? item.share : (t.total > 0 ? (Number(item.total) || 0) / t.total * 100 : 0)));
+          const cache = Number.isFinite(item.cacheHitRate) ? item.cacheHitRate : (calcCacheHitRate(item.input, item.cacheRead) ?? 0);
+          const source = item.source || item.kind;
+          return el('div', { class: 'flex flex-col gap-2 py-3', 'data-agy-lite-stats-row': item.key ?? '' },
+            el('div', { class: 'flex items-center justify-between gap-3', style: 'font-size:13px' },
+              el('div', { class: 'flex items-center gap-1.5 min-w-0' },
+                el('span', { class: 'truncate', title: statsTab === 'project' ? item.workspace : labelFor(item) }, labelFor(item)),
+                source === 'external' || source === 'native' ? el('span', { class: C.badge, style: 'font-size:12px' },source === 'external' ? 'API' : tr(lang, 'Gốc', 'Native')) : null),
+              el('span', { class: 'font-bold tabular-nums shrink-0' }, `${formatTokens(item.total)} · ${Number(share.toFixed(1))}%`)),
+            el('div', { class: 'bg-secondary', style: 'height:4px;border-radius:999px;overflow:hidden' },
+              el('div', { class: 'bg-primary', style: `height:4px;border-radius:999px;width:${share}%` })),
+            el('div', { class: 'text-muted-foreground tabular-nums', style: 'font-size:12px' },
+              `in ${formatTokens(item.input)} · out ${formatTokens(item.output)} · cache ${cache}% · ${item.requests ?? 0} ${tr(lang, 'lượt', 'req')}`));
+        });
+        out.push(el('div', { class: 'flex flex-col gap-3' }, tabs,
+          el('div', { class: 'divide-y divide-border', 'data-agy-lite-stats-breakdown': statsTab }, rows.length ? rows : muted(tr(lang, 'Chưa có dữ liệu.', 'No data yet.'))),
+          statsTab === 'account' ? el('div', { class: 'text-muted-foreground', style: 'font-size:12px' }, tr(lang,
+            'Theo dõi theo tài khoản từ khi bật tracking; lịch sử cũ nằm trong Chưa rõ.',
+            'Per-account tracking starts when tracking is enabled; older history appears under Unknown.')) : null));
+
+        const sourcesSuffix = d.sourcesTracked > 0
+          ? tr(lang, ` · ${d.sourcesTracked} nguồn cộng dồn`, ` · ${d.sourcesTracked} cumulative sources`)
+          : '';
         out.push(el('div', { class: 'text-sm text-muted-foreground' }, tr(
           lang,
-          `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}`,
-          `Scanned ${d.scanned ?? 0} conversations${d.partial ? ' (partial)' : ''}`,
+          `Đã quét ${d.scanned ?? 0} hội thoại${d.partial ? ' (một phần)' : ''}${sourcesSuffix}`,
+          `Scanned ${d.scanned ?? 0} conversations${d.partial ? ' (partial)' : ''}${sourcesSuffix}`,
         )));
         return out;
       }
@@ -1073,6 +1687,7 @@ export function createPanelFeature() {
         if (page === 'stats') return statsBody();
         if (page === 'providers') return providersBody();
         if (page === 'accounts') return accountsBody();
+        if (page === 'quotaMeter') return [quotaMeterUi.render()];
         if (page === 'import') return [importWizard.render()];
         if (page === 'general') {
           const on = !!settings.enabled;
@@ -1103,7 +1718,7 @@ export function createPanelFeature() {
             if (RING_COLOR_KEYS.has(s.key)) {
               if (!colorsInserted) {
                 colorsInserted = true;
-                const colorsOff = !settings.enabled || !settings.composerBar;
+                const colorsOff = !settings.enabled || (!settings.sidebarQuota && !settings.composerBar);
                 const dots = ['quota5hColor', 'quotaWeekColor', 'contextColor'].map((k) => {
                   const hex = typeof settings[k] === 'string' && /^#[0-9a-fA-F]{6}$/.test(settings[k]) ? settings[k] : '#22c55e';
                   return el('span', { class: 'inline-block h-3 w-3 rounded-full border border-border shrink-0', style: `background:${hex}` });
@@ -1168,6 +1783,7 @@ export function createPanelFeature() {
               if (id === 'providers') { loadProviders(); loadApprovals(); }
               if (id === 'agent') loadApprovals();
               if (id === 'accounts') loadAccounts();
+              if (id === 'quotaMeter') quotaMeterUi?.load();
               syncAccountsTimer();
               render();
             } },
@@ -1217,6 +1833,7 @@ export function createPanelFeature() {
         colorExpanded = false;
         selectCtl.close();
         importWizard?.closeModal();
+        quotaMeterUi?.closeModal();
         if (onKey) document.removeEventListener('keydown', onKey, true);
         onKey = null;
         statsSeq++;
@@ -1240,6 +1857,7 @@ export function createPanelFeature() {
             if (page === 'providers') { loadProviders(); loadApprovals(); }
             if (page === 'agent') loadApprovals();
             if (page === 'accounts') loadAccounts();
+            if (page === 'quotaMeter') quotaMeterUi?.load();
             syncAccountsTimer();
             render();
           }
@@ -1277,6 +1895,7 @@ export function createPanelFeature() {
         onKey = (ev) => {
           if (ev.key !== 'Escape') return;
           if (importWizard?.closeModal()) { ev.stopPropagation?.(); return; }
+          if (quotaMeterUi?.closeModal()) { ev.stopPropagation?.(); return; }
           if (selectCtl.close()) { ev.stopPropagation?.(); return; }
           close();
         };
@@ -1286,6 +1905,7 @@ export function createPanelFeature() {
         if (page === 'providers') { loadProviders(); loadApprovals(); }
         if (page === 'agent') loadApprovals();
         if (page === 'accounts') loadAccounts();
+        if (page === 'quotaMeter') quotaMeterUi?.load();
         syncAccountsTimer();
         render();
         syncEntry();
@@ -1295,17 +1915,21 @@ export function createPanelFeature() {
 
       const onOpenEvent = (ev) => { open(ev?.detail?.page || 'general'); };
       const onAccountsSynced = () => { if (overlay && page === 'accounts') loadAccounts(); };
+      const onQuotaMeterUpdated = () => { if (overlay && (page === 'quotaMeter' || quotaMeterUi?.isModalOpen())) quotaMeterUi?.load({ silent: true }); };
       document.addEventListener?.('agy-lite:open-panel', onOpenEvent);
       document.addEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
+      document.addEventListener?.('agy-lite:quota-meter-updated', onQuotaMeterUpdated);
 
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);
       return () => {
         document.removeEventListener?.('agy-lite:open-panel', onOpenEvent);
         document.removeEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
+        document.removeEventListener?.('agy-lite:quota-meter-updated', onQuotaMeterUpdated);
         unsub();
         close();
         importWizard?.unmount();
+        quotaMeterUi?.unmount();
         document.querySelector(ENTRY)?.remove();
         removeStyle();
       };

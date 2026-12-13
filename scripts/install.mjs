@@ -9,8 +9,9 @@ import { installShortcuts } from '../lib/shortcuts.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const FILES = [
-  'plugin.json', 'LICENSE', 'NOTICE', 'mcp_config.json',
-  'scripts/external-agent-mcp.mjs', 'skills/external-subagent/SKILL.md',
+  'plugin.json', 'LICENSE', 'NOTICE', 'mcp_config.json', 'hooks.json',
+  'scripts/external-agent-mcp.mjs', 'scripts/fast-tools-mcp.mjs', 'scripts/session-start-hook.mjs',
+  'skills/external-subagent/SKILL.md',
   'sidecars/host/main.mjs', 'sidecars/host/sidecar.json', 'dist/renderer.js',
 ];
 

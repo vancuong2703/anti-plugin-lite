@@ -19,10 +19,13 @@ test('readDevToolsPort', () => {
 test('isHubTarget', () => {
   assert.equal(isHubTarget({ type: 'page', url: 'https://127.0.0.1:1234/c/abc', title: 'Antigravity' }), true);
   assert.equal(isHubTarget({ type: 'page', url: 'https://127.0.0.1:1234/c/abc', title: '(3) Antigravity' }), true);
+  assert.equal(isHubTarget({ type: 'page', url: 'http://127.0.0.1:63292/c/abc', title: 'Phiên làm việc 4 - anti-mode-frontend - Antigravity' }), true);
+  assert.equal(isHubTarget({ type: 'page', url: 'http://127.0.0.1:63292/', title: '(2) My Chat - repo - Antigravity' }), true);
   assert.equal(isHubTarget({ type: 'iframe', url: 'plugin://swarm--x', title: 'Antigravity' }), false);
   assert.equal(isHubTarget({ type: 'page', url: 'plugin://swarm--x', title: 'Antigravity' }), false);
   assert.equal(isHubTarget({ type: 'page', url: 'devtools://devtools/x', title: 'DevTools' }), false);
   assert.equal(isHubTarget({ type: 'iframe', url: 'https://127.0.0.1:1234/c/abc', title: 'Antigravity' }), false);
+  assert.equal(isHubTarget({ type: 'page', url: 'http://evil.example/c/abc', title: 'Chat - Antigravity' }), false);
 });
 
 function fakeCdp() {

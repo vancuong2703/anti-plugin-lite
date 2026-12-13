@@ -40,7 +40,7 @@ export function nextUnread(prev, summaries, focused, unread, openId = null) {
 
 export const unreadBadgeFeature = {
   id: 'unread-badge',
-  settingKey: null,
+  settingKey: 'unreadBadge',
   requires: ['store'],
   mount(ctx) {
     const store = ctx.caps.store;

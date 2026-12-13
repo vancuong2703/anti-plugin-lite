@@ -92,3 +92,56 @@ test('database parse cache keeps 16 entries and evicts the least recently used D
   utimesSync(firstFile, modified, modified);
   assert.notEqual(readDatabase(appDataDir, '0'), first);
 });
+
+test('readDatabase infers planner/execution roles and extracts compaction checkpointRequests', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-db-orch-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'conversations'));
+  const db = new DatabaseSync(join(root, 'conversations', 'orch.db'));
+  db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY,data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_type INTEGER,status INTEGER,metadata BLOB);');
+  // Gen 0: planner (1535) with no planExecute field -> inferred as planner from Gen 1
+  const chatPlanner = bytes(1, concat(
+    integer(3, 1535),
+    bytes(4, concat(integer(2, 1000), integer(3, 200), integer(5, 5000))),
+    bytes(21, 'Gemini 4 Neon (XHigh)'),
+  ));
+  // Gen 1: execution (1533) with CascadePlannerConfig(3) -> PlanExecuteConfig(60) -> executionModelEnum(1)=1533
+  const chatExec = bytes(1, concat(
+    integer(3, 1533),
+    bytes(4, concat(integer(2, 2000), integer(3, 400), integer(5, 8000))),
+    bytes(21, 'Gemini 4 Neon (Medium)'),
+  ));
+  const plannerCfg = bytes(3, bytes(60, integer(1, 1533)));
+  db.prepare('INSERT INTO gen_metadata VALUES (?,?)').run(0, concat(chatPlanner, integer(2, 1)));
+  db.prepare('INSERT INTO gen_metadata VALUES (?,?)').run(1, concat(chatExec, integer(2, 2), plannerCfg));
+  db.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(1, 15, 3, concat(bytes(1, timestamp(1735689601)), bytes(8, timestamp(1735689602))));
+  db.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(2, 15, 3, concat(bytes(1, timestamp(1735689605)), bytes(8, timestamp(1735689606))));
+  // Step 3: step_type=23 (checkpoint/compaction) with usage in field 9 (modelEnum=1533, in=500000, out=3000, cache=0)
+  const cpMeta = concat(
+    bytes(1, timestamp(1735689610)),
+    bytes(8, timestamp(1735689612)),
+    bytes(9, concat(integer(1, 1533), integer(2, 500000), integer(3, 3000), integer(5, 0), bytes(7, 'cp-req-1'))),
+  );
+  db.prepare('INSERT INTO steps VALUES (?,?,?,?)').run(3, 23, 3, cpMeta);
+  db.close();
+
+  const r = readDatabase(root, 'orch', { force: true, cache: false });
+  assert.equal(r.generations.length, 2);
+  assert.equal(r.generations[0].genIdx, 0);
+  assert.equal(r.generations[0].modelEnum, 1535);
+  assert.equal(r.generations[0].role, 'planner');
+  assert.equal(r.generations[1].genIdx, 1);
+  assert.equal(r.generations[1].modelEnum, 1533);
+  assert.equal(r.generations[1].executionModelEnum, 1533);
+  assert.equal(r.generations[1].role, 'execution');
+
+  assert.equal(r.checkpointRequests.length, 1);
+  const [cp] = r.checkpointRequests;
+  assert.equal(cp.stepIndex, 3);
+  assert.equal(cp.model, 'Gemini 4 Neon (Medium)');
+  assert.equal(cp.modelEnum, 1533);
+  assert.equal(cp.role, 'compaction');
+  assert.deepEqual(cp.usage, { input: 500000, output: 3000, cacheRead: 0, thinking: 0 });
+  assert.equal(cp.requestId, 'cp-req-1');
+  assert.equal(cp.finishedAtMs, 1735689612000);
+});

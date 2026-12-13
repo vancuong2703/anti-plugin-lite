@@ -178,7 +178,7 @@ test('mode/model changes update in place without remounting (M4)', async () => {
     assert.ok(externalModelFeature.liveSettingKeys.includes('externalMode'));
     const pill = env.doc.querySelector('[data-agy-lite-external-pill]');
     assert.equal(pill.getAttribute('data-mode'), 'direct');
-    pill.fire('click');
+    pill.fire('contextmenu');
     await tick();
     assert.ok(env.doc.querySelector('[data-agy-lite-external-popover]'));
     push({ enabled: true, externalModels: true, externalMode: 'native', externalDefaultModel: 'p1::m' });
@@ -204,6 +204,197 @@ test('main composer is detected structurally, not by DOM order (I3)', async () =
     assert.equal(evMain.defaultPrevented, true);
     await tick();
     assert.equal(rpcCalls.filter(([m]) => m === 'external.run').length, 1);
+    un();
+  });
+});
+
+test('Antigravity 2.39 permanent empty 0x0 Typeahead listbox does NOT block Direct Enter interception; real populated popup DOES', async () => {
+  const env = setup();
+  await withDoc(env, async () => {
+    const { un, rpcCalls } = await mountDirect(env);
+    // Permanent empty <div aria-label="Typeahead menu" role="listbox"></div> from Antigravity 2.39
+    const emptyLb = env.doc.createElement('div');
+    emptyLb.setAttribute('aria-label', 'Typeahead menu');
+    emptyLb.setAttribute('role', 'listbox');
+    emptyLb.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 });
+    env.doc.body.append(emptyLb);
+
+    const ev1 = env.doc.fire('keydown', { key: 'Enter', target: env.ce });
+    assert.equal(ev1.defaultPrevented, true, 'empty Typeahead listbox must not block Enter');
+    await tick();
+    assert.equal(rpcCalls.filter(([m]) => m === 'external.run').length, 1);
+
+    // Real open populated popup (e.g. @-mention list with option items) DOES pause Enter
+    const openLb = env.doc.createElement('div');
+    openLb.setAttribute('role', 'listbox');
+    const opt = env.doc.createElement('div');
+    opt.setAttribute('role', 'option');
+    opt.textContent = '@file.js';
+    openLb.append(opt);
+    openLb.getBoundingClientRect = () => ({ width: 220, height: 120, top: 100, left: 40, right: 260, bottom: 220 });
+    env.doc.body.append(openLb);
+
+    const ev2 = env.doc.fire('keydown', { key: 'Enter', target: env.ce });
+    assert.equal(ev2.defaultPrevented, undefined, 'real populated listbox pauses Enter');
+    un();
+  });
+});
+
+test('Direct inline thread queues follow-up prompt while running instead of failing with session-busy', async () => {
+  const env = setup();
+  await withDoc(env, async () => {
+    const rpcCalls = [];
+    let pollCount = 0;
+    const un = externalModelFeature.mount({
+      settings: { enabled: true, externalModels: true, externalMode: 'direct', externalDefaultModel: 'p1::qwen4' },
+      caps: { store: null },
+      ticker: { subscribe: () => () => {} },
+      rpc: async (method, params) => {
+        rpcCalls.push([method, params]);
+        if (method === 'providers.list') return { providers: [{ id: 'p1', name: 'Colab', protocol: 'openai', models: ['qwen4'] }] };
+        if (method === 'external.run') {
+          if (params.prompt === 'first') {
+            return { ok: true, sessionId: 'ext_busy', status: 'running', messages: [{ role: 'user', content: 'first' }] };
+          }
+          return {
+            ok: true,
+            sessionId: 'ext_busy',
+            status: 'completed',
+            messages: [
+              { role: 'user', content: 'first' },
+              { role: 'assistant', content: 'Reply 1' },
+              { role: 'user', content: params.prompt },
+              { role: 'assistant', content: 'Reply 2' },
+            ],
+            usage: { input: 20, output: 10, total: 30 },
+          };
+        }
+        if (method === 'external.poll') {
+          pollCount++;
+          return {
+            ok: true,
+            sessionId: 'ext_busy',
+            status: 'completed',
+            messages: [
+              { role: 'user', content: 'first' },
+              { role: 'assistant', content: 'Reply 1' },
+            ],
+          };
+        }
+        return { ok: true };
+      },
+    });
+
+    env.ce.textContent = 'first';
+    env.doc.fire('keydown', { key: 'Enter', target: env.ce });
+    await tick();
+    const thread = env.doc.querySelector('[data-agy-lite-direct-thread]');
+    assert.ok(thread);
+
+    // Send second prompt BEFORE first finishes -> must queue optimistically & NOT show busy error!
+    env.ce.textContent = 'second';
+    env.doc.fire('keydown', { key: 'Enter', target: env.ce });
+    await tick();
+    assert.equal(env.ce.textContent, '');
+    assert.ok(thread.textContent.includes('second'));
+    assert.equal(/đang chạy\./.test(thread.textContent), false);
+
+    // Wait for 600ms poll cycle to finish turn 1 and dispatch queued turn 2
+    await new Promise((r) => setTimeout(r, 700));
+    assert.ok(pollCount >= 1);
+    assert.ok(rpcCalls.some(([m, p]) => m === 'external.run' && p.prompt === 'second'));
+    assert.ok(thread.textContent.includes('Reply 2'));
+    un();
+  });
+});
+
+test('Welcome screen (.agy-home) mounts thread in upper scrollPane, resolves cwd from sidebarProjects, and retries transient poll failures', async () => {
+  const doc = new FakeNode('#doc');
+  doc.head = new FakeNode('head');
+  doc.body = new FakeNode('body');
+  doc.documentElement = doc.head;
+  doc.createElement = (t) => new FakeNode(t);
+  doc.createElementNS = (_ns, t) => new FakeNode(t);
+  doc.createTextNode = (t) => ({ nodeType: 3, textContent: String(t) });
+  doc.getElementById = () => null;
+  doc.querySelectorAll = (s) => doc.body.querySelectorAll(s);
+  doc.querySelector = (s) => doc.body.querySelector(s);
+
+  const home = doc.createElement('div'); home.setAttribute('class', 'agy-home flex w-full h-full');
+  const mainCol = doc.createElement('div'); mainCol.setAttribute('class', 'w-full h-full flex flex-col overflow-hidden');
+  const scrollPane = doc.createElement('div'); scrollPane.setAttribute('class', 'w-full flex-1 min-h-0 overflow-y-auto flex flex-col');
+  const greeting = doc.createElement('div'); greeting.setAttribute('class', 'flex flex-col items-center select-none'); greeting.textContent = 'Welcome';
+  scrollPane.append(greeting);
+
+  const composerWrap = doc.createElement('div'); composerWrap.setAttribute('class', 'shrink-0 w-full flex flex-col');
+  const inputBox = doc.createElement('div'); inputBox.setAttribute('data-testid', 'agent-input-box');
+  const surfaceComposer = doc.createElement('div'); surfaceComposer.setAttribute('class', 'surface-composer flex flex-col');
+  const card = doc.createElement('div'); card.setAttribute('class', 'surface-composer-card');
+  const row = doc.createElement('div');
+  const trigger = doc.createElement('button'); trigger.setAttribute('data-testid', 'model-selector-trigger');
+  const ce = doc.createElement('div'); ce.setAttribute('contenteditable', 'true'); ce.textContent = 'inspect workspace';
+  row.append(trigger);
+  card.append(row, ce);
+  surfaceComposer.append(card);
+  inputBox.append(surfaceComposer);
+  composerWrap.append(inputBox);
+  mainCol.append(scrollPane, composerWrap);
+  home.append(mainCol);
+  doc.body.append(home);
+
+  const env = { doc, trigger, inputBox, ce, row };
+  const fakeStore = {
+    getState: () => ({
+      newConvoResourceSelector: { lastSelectedProjectId: 'proj_1' },
+      sidebarProjects: { projects: [{ id: 'proj_1', name: 'anti-mode-frontend', folderUris: ['file:///c%3A/TOOL/anti-mode-frontend'] }] },
+    }),
+  };
+
+  await withDoc(env, async () => {
+    const rpcCalls = [];
+    let pollAttempts = 0;
+    const un = externalModelFeature.mount({
+      settings: { enabled: true, externalModels: true, externalMode: 'direct', externalDefaultModel: 'p1::qwen4-L4' },
+      caps: { store: fakeStore },
+      ticker: { subscribe: () => () => {} },
+      rpc: async (method, params) => {
+        rpcCalls.push([method, params]);
+        if (method === 'providers.list') return { providers: [{ id: 'p1', name: 'QWEN 4 L4', protocol: 'openai', enabled: true, models: ['qwen4-L4'] }] };
+        if (method === 'external.run') return { ok: true, sessionId: 'ext_w', status: 'running', text: 'Partial live stream', reasoning: 'Checking tree', latestTps: 68.5, messages: [{ role: 'user', content: params.prompt }] };
+        if (method === 'external.poll') {
+          pollAttempts++;
+          if (pollAttempts === 1) throw new Error('transient ipc hiccup');
+          return { ok: true, sessionId: 'ext_w', status: 'completed', messages: [{ role: 'user', content: 'inspect workspace' }, { role: 'assistant', content: 'Workspace inspected!' }] };
+        }
+        return { ok: true };
+      },
+    });
+
+    doc.fire('keydown', { key: 'Enter', target: ce });
+    await tick();
+
+    const run = rpcCalls.find(([m]) => m === 'external.run');
+    assert.equal(run[1].cwd, 'c:\\TOOL\\anti-mode-frontend');
+
+    const thread = doc.querySelector('[data-agy-lite-direct-thread]');
+    const host = doc.querySelector('[data-agy-lite-direct-host="scroll-child"]');
+    assert.ok(host && thread);
+    assert.equal(host.parentNode, scrollPane, 'thread host mounts inside upper scrollPane, not inside .surface-composer');
+    assert.equal(surfaceComposer.querySelector('[data-agy-lite-direct-thread]'), null);
+    assert.equal(greeting.getAttribute('data-agy-lite-ext-welcome-hidden'), 'true');
+    assert.ok(thread.querySelector('[data-agy-lite-dc-streaming="true"]'));
+    assert.ok(thread.textContent.includes('Partial live stream'));
+    assert.ok(thread.textContent.includes('68.5 tok/s'));
+
+    // First poll fails transiently; second poll completes & updates UI
+    await new Promise((r) => setTimeout(r, 1350));
+    assert.ok(pollAttempts >= 2);
+    assert.ok(thread.textContent.includes('Workspace inspected!'));
+
+    // Clear restores welcome greeting & unmounts thread
+    thread.querySelector('[data-agy-lite-dc-new]').fire('click');
+    assert.equal(doc.querySelector('[data-agy-lite-direct-thread]'), null);
+    assert.equal(greeting.hasAttribute('data-agy-lite-ext-welcome-hidden'), false);
     un();
   });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   STAGE_UPDATE_RULE,
   EFFICIENT_IO_RULE,
+  buildEfficientIoRule,
   configureRequest,
   isAutoCommitRequest,
   transformStageSegment,
@@ -231,4 +232,30 @@ test('requestConfigFeature on 2.39 (null resolver names) patches only the servic
   assert.ok(sections.some((x) => x.title === 'agy_lite_stage_updates'));
   assert.deepEqual(Object.keys(scope), []);
   un();
+});
+
+test('buildEfficientIoRule dynamically advertises fast MCP tools per settings and extraSettingKeys includes them', () => {
+  assert.equal(buildEfficientIoRule({ fastTools: false }), EFFICIENT_IO_RULE);
+
+  const readOnly = buildEfficientIoRule({ fastTools: true, fastToolsWrite: false, fastToolsExec: false });
+  assert.ok(readOnly.includes('quick_outline'));
+  assert.ok(readOnly.includes('read_slices'));
+  assert.ok(readOnly.includes('batch_search'));
+  assert.ok(readOnly.includes('>150k'));
+  assert.ok(!readOnly.includes('apply_edits'));
+  assert.ok(!readOnly.includes('run_checks'));
+
+  const full = buildEfficientIoRule({ fastTools: true, fastToolsWrite: true, fastToolsExec: true });
+  assert.ok(full.includes('apply_edits'));
+  assert.ok(full.includes('run_checks'));
+
+  const cfg = configureRequest({}, { efficientIO: true, fastTools: true, fastToolsWrite: true, fastToolsExec: false }, schema);
+  const sec = cfg.plannerConfig.promptSectionCustomizationConfig.appendPromptSections[0];
+  assert.ok(sec.content.includes('quick_outline'));
+  assert.ok(sec.content.includes('apply_edits'));
+  assert.ok(!sec.content.includes('run_checks'));
+
+  assert.ok(requestConfigFeature.extraSettingKeys.includes('fastTools'));
+  assert.ok(requestConfigFeature.extraSettingKeys.includes('fastToolsWrite'));
+  assert.ok(requestConfigFeature.extraSettingKeys.includes('fastToolsExec'));
 });

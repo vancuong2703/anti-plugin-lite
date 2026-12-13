@@ -12,6 +12,18 @@ test('defaults match spec', () => {
   assert.deepEqual(normalizeSettings({}), DEFAULTS);
   assert.equal(DEFAULTS.contextLimit, 0);
   assert.equal(DEFAULTS.stageUpdates, true);
+  assert.equal(DEFAULTS.fastTools, true);
+  assert.equal(DEFAULTS.fastToolsWrite, false);
+  assert.equal(DEFAULTS.fastToolsExec, false);
+  assert.equal(DEFAULTS.sessionSnapshot, true);
+  assert.equal(DEFAULTS.externalAutoRetry, true);
+  assert.equal(DEFAULTS.externalCustomHeaders, true);
+  assert.equal(DEFAULTS.externalResponsesStream, true);
+  assert.equal(DEFAULTS.accountSwitchRecommend, true);
+  assert.equal(DEFAULTS.sidebarQuota, true);
+  assert.equal(DEFAULTS.cacheHitBadge, true);
+  assert.equal(DEFAULTS.unreadBadge, true);
+  assert.equal(DEFAULTS.externalSubagentsSidebar, true);
   assert.equal(DEFAULTS.quotaPollSeconds, 30);
   assert.equal(DEFAULTS.quota5hColor, '#22c55e');
   assert.equal(DEFAULTS.quotaWeekColor, '#22c55e');
@@ -36,6 +48,13 @@ test('rejects invalid value', () => {
   const store = createSettingsStore(tmp());
   assert.throws(() => store.set({ contextLimit: 123 }), { message: 'INVALID_VALUE:contextLimit' });
   assert.throws(() => store.set({ compact: 'yes' }), { message: 'INVALID_VALUE:compact' });
+  for (const key of ['fastTools', 'fastToolsWrite', 'fastToolsExec', 'sessionSnapshot', 'externalAutoRetry', 'externalCustomHeaders', 'externalResponsesStream', 'accountSwitchRecommend']) {
+    assert.throws(() => store.set({ [key]: 'yes' }), { message: `INVALID_VALUE:${key}` });
+    const value = !DEFAULTS[key];
+    store.set({ [key]: value });
+    assert.equal(store.get()[key], value);
+  }
+  assert.equal(store.set({ externalThinkingLevel: 'xhigh' }).externalThinkingLevel, 'xhigh');
   assert.throws(() => store.set({ quotaPollSeconds: 5 }), { message: 'INVALID_VALUE:quotaPollSeconds' });
   assert.throws(() => store.set({ quota5hColor: 'red' }), { message: 'INVALID_VALUE:quota5hColor' });
   assert.throws(() => store.set({ quota5hColor: '#22c55e;x' }), { message: 'INVALID_VALUE:quota5hColor' });
@@ -47,6 +66,15 @@ test('rejects invalid value', () => {
   assert.throws(() => store.set({ language: 'fr' }), { message: 'INVALID_VALUE:language' });
   assert.equal(store.set({ language: 'en', accountHistory: false }).language, 'en');
   assert.equal(store.set({ externalMode: 'direct', externalDefaultModel: 'prov_1::gpt-4.1' }).externalMode, 'direct');
+  assert.throws(() => store.set({ sidebarQuota: 'yes' }), { message: 'INVALID_VALUE:sidebarQuota' });
+  assert.throws(() => store.set({ cacheHitBadge: 1 }), { message: 'INVALID_VALUE:cacheHitBadge' });
+  assert.throws(() => store.set({ unreadBadge: null }), { message: 'INVALID_VALUE:unreadBadge' });
+  assert.throws(() => store.set({ externalSubagentsSidebar: 'no' }), { message: 'INVALID_VALUE:externalSubagentsSidebar' });
+  const updated = store.set({ sidebarQuota: false, cacheHitBadge: false, unreadBadge: false, externalSubagentsSidebar: false });
+  assert.equal(updated.sidebarQuota, false);
+  assert.equal(updated.cacheHitBadge, false);
+  assert.equal(updated.unreadBadge, false);
+  assert.equal(updated.externalSubagentsSidebar, false);
 });
 
 test('persists atomically', () => {

@@ -325,4 +325,6 @@ test('early quota reset on active account propagates to signed-out accounts, res
   assert.equal(afterUndo.readyCount, 1);
   assert.equal(afterUndo.history.find((x) => x.email === 'a@example.com').recoveryState, 'recovering');
   assert.equal(afterUndo.history.find((x) => x.email === 'c@example.com').recoveryState, 'recovering');
+  assert.ok(afterUndo.recommendation);
+  assert.equal(afterUndo.recommendation.bestAlternative?.email, 'b@example.com');
 });

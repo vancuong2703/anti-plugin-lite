@@ -66,6 +66,36 @@ export function fmtReset(iso) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
 }
 
+export function calcCacheHitRate(input, cacheRead) {
+  const inp = Number(input) || 0;
+  const cr = Number(cacheRead) || 0;
+  if (!Number.isFinite(inp) || !Number.isFinite(cr) || cr <= 0) return null;
+  const totalIn = Math.max(0, inp) + cr;
+  if (totalIn <= 0) return null;
+  const pct = Math.min(100, Math.max(0, (cr / totalIn) * 100));
+  return Math.round(pct * 10) / 10;
+}
+
+export function fmtCompactCountdown(iso, nowMs = Date.now(), lang = 'vi') {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const diffMs = ms - nowMs;
+  if (diffMs <= 0) return '';
+  const totalMin = Math.max(1, Math.ceil(diffMs / 60000));
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (lang === 'en') {
+    if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+    if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+    return `${mins}m`;
+  }
+  if (days > 0) return hours > 0 ? `${days}n ${hours}g` : `${days}n`;
+  if (hours > 0) return mins > 0 ? `${hours}g ${mins}p` : `${hours}g`;
+  return `${mins}p`;
+}
+
 export function fmtCountdown(iso, nowMs = Date.now(), lang = 'vi') {
   if (!iso) return '';
   const ms = Date.parse(iso);
@@ -144,33 +174,63 @@ export function quotaGroupsModel(summary, modelLabel, nowMs = Date.now(), lang =
   return out;
 }
 
-function quotaItem(kind, bucket, lang = 'vi') {
+function sidebarQuotaItem(kind, label, bucket, lang, nowMs) {
   const percent = Math.round(bucket.remaining * 100);
-  let tooltip = lang === 'en' ? `Remaining ${percent}%` : `Còn ${percent}%`;
-  const reset = bucket.resetAtIso ? fmtReset(bucket.resetAtIso) : '';
-  if (reset) tooltip += lang === 'en' ? ` · resets at ${reset}` : ` · reset lúc ${reset}`;
-  return { kind, percent, text: `${percent}%`, tooltip };
+  const countdown = bucket.resetAtIso ? fmtCompactCountdown(bucket.resetAtIso, nowMs, lang) : '';
+  const resetClock = bucket.resetAtIso ? fmtReset(bucket.resetAtIso) : '';
+  const fullLabel = lang === 'en' ? 'Full' : 'Đầy';
+  const subtext = percent >= 100 ? fullLabel : (countdown || resetClock || '');
+  let tooltip = lang === 'en' ? `${label} · Remaining ${percent}%` : `${label} · Còn ${percent}%`;
+  if (countdown && resetClock) tooltip += lang === 'en' ? ` · ${countdown} left (${resetClock})` : ` · còn ${countdown} (${resetClock})`;
+  else if (resetClock) tooltip += lang === 'en' ? ` · resets at ${resetClock}` : ` · reset lúc ${resetClock}`;
+  else if (percent >= 100) tooltip += ` · ${fullLabel}`;
+  return { kind, label, percent, countdown, resetClock, subtext, tooltip };
 }
 
-// quota: {fiveHour, weekly} | null; state: SessionState | null. Order is fixed.
-export function barModel({ quota, state, lang = 'vi' }) {
+export function sidebarQuotaModel({ quota, lang = 'vi', nowMs = Date.now() } = {}) {
   const items = [];
-  if (quota?.fiveHour) items.push(quotaItem('quota5h', quota.fiveHour, lang));
-  if (quota?.weekly) items.push(quotaItem('quotaWeek', quota.weekly, lang));
+  if (quota?.fiveHour) items.push(sidebarQuotaItem('quota5h', '5H', quota.fiveHour, lang, nowMs));
+  if (quota?.weekly) items.push(sidebarQuotaItem('quotaWeek', 'WEEK', quota.weekly, lang, nowMs));
+  return items;
+}
+
+// state: SessionState | null. Order is fixed: context, optional cacheHit, speed.
+export function barModel({ state, lang = 'vi', showCacheHit = true } = {}) {
+  const items = [];
+  const t = state?.totals ?? {};
+  const hitPct = calcCacheHitRate(t.input, t.cacheRead);
   const ctx = state?.context;
   if (ctx && ctx.usedPercent != null && Number.isFinite(Number(ctx.usedPercent))) {
-    const t = state.totals ?? {};
     const pct = fmt1(Number(ctx.usedPercent));
+    const hitSuffix = hitPct !== null ? ` (${hitPct}% hit)` : '';
+    const tooltip = lang === 'en'
+      ? `Context ${pct}%${ctx.estimated ? ' (est.)' : ''} · Input ${fmtTokens(t.input)} · Output ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cacheRead)}${hitSuffix}`
+      : `Ngữ cảnh ${pct}%${ctx.estimated ? ' (ước tính)' : ''} · Input ${fmtTokens(t.input)} · Output ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cacheRead)}${hitSuffix}`;
     items.push({
       kind: 'context',
       percent: Number(ctx.usedPercent),
       text: `${pct}%`,
-      tooltip: `Ngữ cảnh ${pct}%${ctx.estimated ? ' (ước tính)' : ''} · Input ${fmtTokens(t.input)} · Output ${fmtTokens(t.output)} · Cache ${fmtTokens(t.cacheRead)}`,
+      tooltip,
+    });
+  }
+  if (showCacheHit && hitPct !== null) {
+    const totalIn = (Number(t.input) || 0) + (Number(t.cacheRead) || 0);
+    items.push({
+      kind: 'cacheHit',
+      percent: hitPct,
+      text: `${Math.round(hitPct)}% cache`,
+      tooltip: lang === 'en'
+        ? `Cache hit rate: ${hitPct}% (${fmtTokens(t.cacheRead)} cached / ${fmtTokens(totalIn)} total input)`
+        : `Tỉ lệ Cache hit: ${hitPct}% (${fmtTokens(t.cacheRead)} cache / ${fmtTokens(totalIn)} tổng đầu vào)`,
     });
   }
   const tps = state?.latestTps;
   if (Number.isFinite(tps) && tps > 0) {
-    items.push({ kind: 'speed', text: `${fmt1(tps)} tok/s`, tooltip: 'Tốc độ sinh gần nhất' });
+    items.push({
+      kind: 'speed',
+      text: `${fmt1(tps)} tok/s`,
+      tooltip: lang === 'en' ? 'Latest generation speed' : 'Tốc độ sinh gần nhất',
+    });
   }
   return items;
 }

@@ -14,6 +14,35 @@ const mk = () => {
   return { settings, rpc: createRpc({ settings, appData: d, deps: { confirmNative: async () => false } }) };
 };
 
+test('keyless localhost provider metadata is reused only for its saved endpoint', async () => {
+  const dir = mkTmp(path.join(os.tmpdir(), 'agy-rpc-local-'));
+  const settings = createSettingsStore(dir);
+  const stored = {
+    protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '',
+    customHeaders: { 'x-local-route': 'saved' }, serviceTier: 'priority',
+  };
+  const seen = [];
+  const capture = async (cfg) => { seen.push(cfg); return { ok: true }; };
+  const rpc = createRpc({ settings, appData: dir, deps: {
+    providersStore: { getRaw: async () => stored },
+    testAiConnection: capture, listAiModels: capture,
+  } });
+  for (const method of ['providers.test', 'providers.models']) {
+    for (const override of [{}, { baseUrl: `${stored.baseUrl}/` }]) {
+      await rpc(method, { id: 'local', ...override });
+      assert.deepEqual(seen.at(-1).customHeaders, stored.customHeaders);
+      assert.equal(seen.at(-1).serviceTier, 'priority');
+      assert.equal(seen.at(-1).apiKey, '');
+    }
+    for (const override of [{ baseUrl: 'http://127.0.0.1:1234/v1' }, { protocol: 'anthropic' }]) {
+      await rpc(method, { id: 'local', ...override });
+      assert.equal(seen.at(-1).customHeaders, undefined);
+      assert.equal(seen.at(-1).serviceTier, undefined);
+      assert.equal(seen.at(-1).apiKey, '');
+    }
+  }
+});
+
 test('health and settings', async () => {
   const { rpc } = mk();
   assert.ok((await rpc('health')).version);
@@ -310,4 +339,231 @@ test('import.* RPCs redact MCP secrets, enforce approval gate, and honor importe
   await assert.rejects(rpc('import.scan', { sources: ['claude-code'] }), /^Error: DISABLED$/);
   await assert.rejects(rpc('import.history', {}), /^Error: DISABLED$/);
   await assert.rejects(rpc('import.pickFile', {}), /^Error: DISABLED$/);
+});
+
+test('quotaMeter.* RPCs validate params, gate tick/finalizeNow when disabled, and delegate', async () => {
+  const { rpc, settings } = mk();
+  await assert.rejects(rpc('quotaMeter.tick', {}), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('quotaMeter.accountDetail', { email: '' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('quotaMeter.deleteRun', { runId: '' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('quotaMeter.clearAccount', { email: '' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('quotaMeter.finalizeNow', { window: 'bogus' }), /^Error: INVALID_PARAMS$/);
+  await assert.rejects(rpc('quotaMeter.setPricing', { overrides: 'bad' }), /^Error: INVALID_PARAMS$/);
+
+  const tickRes = await rpc('quotaMeter.tick', { signedIn: true, email: 'acc@example.com', planName: 'Pro', groups: [] });
+  assert.equal(tickRes.ok, true);
+  const sum = await rpc('quotaMeter.summary', {});
+  assert.equal(sum.ok, true);
+  assert.equal(sum.activeAccount, 'acc@example.com');
+  const det = await rpc('quotaMeter.accountDetail', { email: 'acc@example.com' });
+  assert.equal(det.ok, true);
+  assert.equal(det.email, 'acc@example.com');
+  const pr = await rpc('quotaMeter.setPricing', { overrides: { 'gemini-4-neon': { input: 5, cache: 0.2, output: 18 } } });
+  assert.equal(pr.ok, true);
+  assert.deepEqual(pr.pricing.overrides['gemini-4-neon'], { input: 5, cache: 0.2, output: 18 });
+  const clr = await rpc('quotaMeter.clearAccount', { email: 'acc@example.com' });
+  assert.equal(clr.ok, true);
+
+  // Master disable gates tick & finalizeNow, but keeps read/manage methods accessible
+  settings.set({ enabled: false });
+  await assert.rejects(rpc('quotaMeter.tick', { signedIn: false }), /^Error: DISABLED$/);
+  await assert.rejects(rpc('quotaMeter.finalizeNow', {}), /^Error: DISABLED$/);
+  assert.equal((await rpc('quotaMeter.summary', {})).ok, true);
+  assert.equal((await rpc('quotaMeter.accountDetail', { email: 'acc@example.com' })).ok, true);
+});
+
+test('external.run passes conversationId and external.sessions scopes to conversation + subagents + MCP transcripts', async () => {
+  const d = mkTmp(path.join(os.tmpdir(), 'agy-rpc-ext-'));
+  const settings = createSettingsStore(d);
+  const providersStore = createAiProvidersStore(path.join(d, 'data'), { crypto: null });
+  const up = await providersStore.upsert({
+    name: 'Ollama',
+    protocol: 'openai',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    models: ['qwen4'],
+  });
+  settings.set({ externalDefaultModel: `${up.provider.id}::qwen4` });
+
+  // Seed sessions on disk:
+  // 1) UI-launched in conv-1
+  // 2) MCP-launched in conv-1 (no conversationId on session, linked via transcript + steps/output.txt)
+  // 3) MCP-launched in sub-1 (subagent of conv-1)
+  // 4) Other conversation conv-other (must stay hidden from conv-1, even if conv-1 ran external_list_workers)
+  fs.mkdirSync(path.join(d, 'data'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'data', 'external-sessions.json'), JSON.stringify({
+    version: 1,
+    sessions: [
+      { sessionId: 'ext_11111111aaaa', conversationId: 'conv-1', model: 'qwen4', status: 'completed', updatedAt: Date.now(), messages: [] },
+      { sessionId: 'ext_22222222bbbb', conversationId: '', model: 'qwen4', status: 'completed', updatedAt: Date.now() - 10, messages: [] },
+      { sessionId: 'ext_33333333cccc', conversationId: '', model: 'qwen4', status: 'completed', updatedAt: Date.now() - 20, messages: [] },
+      { sessionId: 'ext_44444444dddd', conversationId: 'conv-other', model: 'qwen4', status: 'completed', updatedAt: Date.now() - 30, messages: [] },
+      { sessionId: 'ext_55555555eeee', conversationId: '', model: 'qwen4', status: 'completed', updatedAt: Date.now() - 40, messages: [] },
+    ],
+  }), 'utf8');
+
+  const conv1Logs = path.join(d, 'brain', 'conv-1', '.system_generated', 'logs');
+  const conv1Step = path.join(d, 'brain', 'conv-1', '.system_generated', 'steps', '3');
+  const sub1Logs = path.join(d, 'brain', 'sub-1', '.system_generated', 'logs');
+  fs.mkdirSync(conv1Logs, { recursive: true });
+  fs.mkdirSync(conv1Step, { recursive: true });
+  fs.mkdirSync(sub1Logs, { recursive: true });
+
+  fs.writeFileSync(path.join(conv1Logs, 'transcript.jsonl'), [
+    JSON.stringify({
+      step_index: 0,
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'agy-lite_external:external_list_workers', args: {} }],
+    }),
+    JSON.stringify({
+      step_index: 1,
+      type: 'GENERIC',
+      content: JSON.stringify({ ok: true, recentWorkers: [{ sessionId: 'ext_55555555eeee' }] }),
+    }),
+    JSON.stringify({
+      step_index: 2,
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'agy-lite_external:external_worker_run', args: { prompt: 'audit' } }],
+    }),
+    JSON.stringify({
+      step_index: 3,
+      type: 'GENERIC',
+      content: 'Output saved to: C:\\tmp\\3\\output.txt',
+    }),
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(conv1Step, 'output.txt'), JSON.stringify({ ok: true, sessionId: 'ext_22222222bbbb' }));
+
+  fs.writeFileSync(path.join(sub1Logs, 'transcript.jsonl'), JSON.stringify({
+    step_index: 0,
+    type: 'PLANNER_RESPONSE',
+    content: '',
+    tool_calls: [{ name: 'call_mcp_tool', args: { ToolName: 'external_worker_run', Arguments: { sessionId: 'ext_33333333cccc', waitOnly: true } } }],
+  }) + '\n');
+
+  let readCalls = 0;
+  const { readExternalSessionIds } = await import('../lib/session.mjs');
+  const rpc = createRpc({
+    settings,
+    appData: d,
+    dataDir: path.join(d, 'data'),
+    deps: {
+      providersStore,
+      readExternalSessionIds: (...args) => { readCalls++; return readExternalSessionIds(...args); },
+      confirmNative: async () => true,
+    },
+  });
+
+  // Legacy call without conversationId returns all 5 sessions without reading transcripts
+  const allRes = await rpc('external.sessions');
+  assert.equal(allRes.sessions.length, 5);
+  assert.equal(readCalls, 0);
+
+  // Invalid conversationId is rejected
+  await assert.rejects(rpc('external.sessions', { conversationId: '../bad' }), /^Error: INVALID_PARAMS$/);
+
+  // Scoped to conv-1 + sub-1: returns ext_1, ext_2, ext_3; hides ext_4 (conv-other) and ext_5 (list_workers only)
+  const scoped = await rpc('external.sessions', { conversationId: 'conv-1', subagentIds: ['sub-1'] });
+  assert.deepEqual(
+    scoped.sessions.map((s) => s.sessionId).sort(),
+    ['ext_11111111aaaa', 'ext_22222222bbbb', 'ext_33333333cccc'],
+  );
+  assert.equal(readCalls, 1);
+
+  // Unrelated conversation sees nothing
+  const other = await rpc('external.sessions', { conversationId: 'conv-unrelated' });
+  assert.deepEqual(other.sessions.map((s) => s.sessionId), []);
+
+  // Empty listSessions skips readExternalSessionIds
+  const dEmpty = mkTmp(path.join(os.tmpdir(), 'agy-rpc-empty-'));
+  let emptyReadCalls = 0;
+  const rpcEmpty = createRpc({
+    settings: createSettingsStore(dEmpty),
+    appData: dEmpty,
+    dataDir: path.join(dEmpty, 'data'),
+    deps: {
+      readExternalSessionIds: () => { emptyReadCalls++; return new Set(); },
+    },
+  });
+  assert.deepEqual(await rpcEmpty('external.sessions', { conversationId: 'conv-1' }), { sessions: [] });
+  assert.equal(emptyReadCalls, 0);
+
+  // external.run forwards conversationId to externalRunner.runSession
+  const runSeen = [];
+  const rpcRun = createRpc({
+    settings,
+    appData: d,
+    dataDir: path.join(d, 'data'),
+    deps: {
+      providersStore,
+      externalRunner: {
+        runSession: async (opts) => { runSeen.push(opts); return { ok: true, sessionId: 'ext_new1', conversationId: opts.conversationId }; },
+        listSessions: () => [],
+        getSession: () => ({ ok: false }),
+        cancelSession: () => ({ ok: true }),
+        deleteSession: () => ({ ok: true }),
+      },
+    },
+  });
+  const r = await rpcRun('external.run', { prompt: 'hello', mode: 'chat', conversationId: 'conv-ui-1' });
+  assert.equal(r.conversationId, 'conv-ui-1');
+  assert.equal(runSeen[0].conversationId, 'conv-ui-1');
+});
+
+test('providers.test and providers.models forward externalAutoRetry from current settings', async () => {
+  const dir = mkTmp(path.join(os.tmpdir(), 'agy-rpc-retry-'));
+  const settings = createSettingsStore(dir);
+  const seen = [];
+  const rpc = createRpc({ settings, appData: dir, deps: {
+    testAiConnection: async (_cfg, options) => { seen.push(options.autoRetry); return { ok: true }; },
+    listAiModels: async (_cfg, options) => { seen.push(options.autoRetry); return { ok: true }; },
+  } });
+  for (const enabled of [true, false]) {
+    settings.set({ externalAutoRetry: enabled });
+    for (const method of ['providers.test', 'providers.models']) {
+      await rpc(method, { protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1' });
+      assert.equal(seen.at(-1), enabled);
+    }
+  }
+});
+
+test('providers.test and providers.models gate customHeaders/serviceTier by externalCustomHeaders and isolate by endpoint (I1)', async () => {
+  const dir = mkTmp(path.join(os.tmpdir(), 'agy-rpc-hdr-'));
+  const settings = createSettingsStore(dir);
+  const seen = [];
+  const rpc = createRpc({ settings, appData: dir, dataDir: dir, deps: {
+    confirmNative: async () => true,
+    testAiConnection: async (cfg, options) => { seen.push({ method: 'test', cfg, options }); return { ok: true }; },
+    listAiModels: async (cfg, options) => { seen.push({ method: 'models', cfg, options }); return { ok: true, models: [] }; },
+  } });
+  const up = await rpc('providers.upsert', {
+    name: 'Codex',
+    protocol: 'openai-responses',
+    baseUrl: 'https://codex.example.com/v1',
+    apiKey: 'sk-secret-1234',
+    serviceTier: 'ultrafast',
+    customHeaders: { 'x-cockpit-instance-id': '.codex' },
+  });
+  assert.equal(up.ok, true);
+
+  // Enabled: stored customHeaders + serviceTier forwarded on matching endpoint
+  await rpc('providers.test', { id: up.provider.id });
+  assert.deepEqual(seen.at(-1).cfg.customHeaders, { 'x-cockpit-instance-id': '.codex' });
+  assert.equal(seen.at(-1).cfg.serviceTier, 'ultrafast');
+  assert.equal(seen.at(-1).options.allowCustomHeaders, true);
+  assert.equal(seen.at(-1).options.stream, true);
+
+  // I1: different page-supplied endpoint must NOT receive stored customHeaders or apiKey
+  await rpc('providers.models', { id: up.provider.id, baseUrl: 'https://attacker.example.com/v1' });
+  assert.equal(seen.at(-1).cfg.apiKey, '');
+  assert.equal(seen.at(-1).cfg.customHeaders, undefined);
+  assert.equal(seen.at(-1).cfg.serviceTier, undefined);
+
+  // Disabled via Settings toggles: suppressed
+  settings.set({ externalCustomHeaders: false, externalResponsesStream: false });
+  await rpc('providers.test', { id: up.provider.id });
+  assert.equal(seen.at(-1).cfg.customHeaders, undefined);
+  assert.equal(seen.at(-1).cfg.serviceTier, undefined);
+  assert.equal(seen.at(-1).options.allowCustomHeaders, false);
+  assert.equal(seen.at(-1).options.stream, false);
 });
