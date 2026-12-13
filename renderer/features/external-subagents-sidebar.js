@@ -3,143 +3,102 @@ import { el, svgEl, injectStyle } from '../core/dom.js';
 import { fmtDateTime, getLang, tr } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
 import { currentConversationId } from '../core/conversation.js';
+import { applyOverviewTheme, findOverviewLayout, mountOverviewSection } from '../core/overview-theme.js';
 
 const SIDEBAR_ATTR = 'data-agy-lite-ext-sidebar';
 const FLOAT_ATTR = 'data-agy-lite-ext-float';
 const DRAWER_ATTR = 'data-agy-lite-ext-drawer';
-const OVERVIEW_HOST_SEL = '[data-testid="overview-panel-host"]';
-const OVERVIEW_ROW_SEL = '[data-testid="overview-panel-row-terminal"], [data-testid^="overview-panel-row-"]';
+const DOT_ATTR = 'data-agy-lite-dot-history';
+const DOT_LIST_ID = 'agy-lite-dot-git-jobs';
+const EXT_LIST_UID = 'agy-lite-external-workers';
 
 const IDLE_POLL_MS = 8000;
 const ACTIVE_POLL_MS = 2000;
 
 const CSS = `
-[${SIDEBAR_ATTR}] {
+[${SIDEBAR_ATTR}], [${DOT_ATTR}] {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 6px 6px;
-  margin-top: 6px;
-  border-top: 1px solid var(--border, rgba(128,128,128,0.16));
-  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
-}
-[${SIDEBAR_ATTR}][hidden] { display: none; }
-[${SIDEBAR_ATTR}] .agy-es-hdr {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   width: 100%;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted-foreground, #8a8f98);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-[${SIDEBAR_ATTR}] .agy-es-hdr:hover {
-  background: var(--sidebar-muted, var(--secondary, rgba(128,128,128,0.12)));
-  color: var(--foreground, inherit);
-}
-[${SIDEBAR_ATTR}] .agy-es-badge {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: var(--secondary, rgba(128,128,128,0.15));
-  color: var(--muted-foreground, #8a8f98);
-}
-[${SIDEBAR_ATTR}] .agy-es-badge[data-running="true"] {
-  background: rgba(34, 197, 94, 0.16);
-  color: #15803d;
-}
-[${SIDEBAR_ATTR}] .agy-es-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-[${SIDEBAR_ATTR}][data-collapsed="true"] .agy-es-list { display: none; }
-[${SIDEBAR_ATTR}] .agy-es-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--foreground, inherit);
-  cursor: pointer;
-  text-align: left;
-  transition: background-color 140ms ease;
-}
-[${SIDEBAR_ATTR}] .agy-es-row:hover,
-[${SIDEBAR_ATTR}] .agy-es-row[data-selected="true"] {
-  background: var(--secondary, rgba(128,128,128,0.08));
-}
-[${SIDEBAR_ATTR}] .agy-es-row[data-selected="true"] { border-color: var(--border, rgba(128,128,128,0.16)); }
-[${SIDEBAR_ATTR}] .agy-es-row .agy-es-dot { align-self: flex-start; margin-top: 5px; }
-.agy-es-chevron { margin-left: auto; flex-shrink: 0; transition: transform 140ms ease; }
-[${SIDEBAR_ATTR}][data-collapsed="true"] .agy-es-chevron { transform: rotate(-90deg); }
-.agy-es-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-  background: #94a3b8;
-}
-.agy-es-dot[data-status="running"] {
-  background: #22c55e;
-  animation: agy-es-pulse 1.6s ease-in-out infinite;
-}
-.agy-es-dot[data-status="completed"] { background: #10b981; }
-.agy-es-dot[data-status="error"] { background: #ef4444; }
-.agy-es-body {
-  display: flex;
-  flex-direction: column;
+  box-sizing: border-box;
   min-width: 0;
-  flex: 1;
+  padding: 4px 0;
+  color: var(--foreground, inherit);
+  border-top: 1px solid var(--border, rgba(128,128,128,0.16));
+  font-family: var(--agy-ov-row-font, var(--agy-lite-font-family, var(--font-sans, inherit)));
 }
+[${SIDEBAR_ATTR}][hidden], [${DOT_ATTR}][hidden] { display: none; }
+.agy-es-hdr {
+  display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box;
+  min-height: 28px; padding: 3px 12px; border: 0;
+  background: transparent; text-align: left; cursor: pointer;
+  color: var(--agy-ov-header-color, var(--muted-foreground, #65666d));
+  font-family: var(--agy-ov-header-font, inherit);
+  font-size: var(--agy-ov-header-size, 13px); font-weight: var(--agy-ov-header-weight, 500);
+  line-height: var(--agy-ov-header-line, 18px); letter-spacing: var(--agy-ov-header-tracking, normal);
+}
+.agy-es-hdr:hover { color: var(--foreground, inherit); }
+.agy-es-badge {
+  min-width: 16px; box-sizing: border-box; padding: 0 4px;
+  font-size: .8em; line-height: 1.4; font-weight: inherit; text-align: center;
+  font-variant-numeric: tabular-nums; border-radius: 9999px;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.agy-es-hdr > .agy-es-chevron { margin-left: 0; }
+.agy-es-hdr[aria-expanded="false"] > .agy-es-chevron { transform: rotate(-90deg); }
+.agy-es-list { display: flex; flex-direction: column; }
+.agy-es-list[hidden] { display: none; }
+.agy-es-more { width:100%; padding:5px 12px; border:0; text-align:left; background:transparent;
+  font:inherit; font-size:12px; color:var(--muted-foreground, #65666d); cursor:pointer; }
+.agy-es-more:hover { color:var(--foreground, inherit); }
+.agy-es-row {
+  display: flex; align-items: center; width: 100%; min-width: 0; box-sizing: border-box;
+  padding-inline: 8px; gap: 1px; border-radius: 6px;
+}
+.agy-es-item {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 36px;
+  box-sizing: border-box; padding: 5px 4px; border: 0; border-radius: inherit;
+  background: transparent; text-align: left; cursor: pointer; font: inherit;
+  color: var(--agy-ov-row-color, var(--foreground, inherit));
+}
+div.agy-es-item { cursor: default; }
+.agy-es-row:has(button):hover, .agy-es-row[data-selected="true"] {
+  background: var(--sidebar-muted, color-mix(in srgb, currentColor 7%, transparent));
+}
+.agy-es-hdr:focus-visible, .agy-es-item:focus-visible, .agy-es-stop:focus-visible, .agy-es-close:focus-visible {
+  outline: 2px solid var(--ring, currentColor); outline-offset: -2px;
+}
+.agy-es-chevron { margin-left: auto; flex-shrink: 0; }
+.agy-es-dot {
+  display: inline-grid; place-items: center; width: 14px; height: 14px; flex: 0 0 14px;
+  color: var(--muted-foreground, #65666d);
+}
+.agy-es-spinner { display: grid; grid-template-columns: repeat(2, 4px); gap: 2px; }
+.agy-es-spinner > i {
+  display: block; width: 4px; height: 4px; border-radius: 50%;
+  background: currentColor; animation: agy-es-busy 1.2s ease-in-out infinite both;
+}
+.agy-es-spinner > i:nth-child(2) { animation-delay: 120ms; }
+.agy-es-spinner > i:nth-child(3) { animation-delay: 360ms; }
+.agy-es-spinner > i:nth-child(4) { animation-delay: 240ms; }
+.agy-es-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .agy-es-title {
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-family: var(--agy-ov-row-font, inherit);
+  font-size: var(--agy-ov-row-size, 14px); font-weight: var(--agy-ov-row-weight, 400);
+  line-height: var(--agy-ov-row-line, 20px); letter-spacing: var(--agy-ov-row-tracking, normal);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .agy-es-sub {
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--muted-foreground, #8a8f98);
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px; font-weight: 400; line-height: 16px;
+  color: var(--muted-foreground, #65666d); font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .agy-es-stop {
-  border: 1px solid var(--border, rgba(128,128,128,0.25));
-  background: transparent;
-  color: var(--muted-foreground, #8a8f98);
-  border-radius: 8px;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0 5px;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
-  flex-shrink: 0;
+  display: inline-grid; place-items: center; flex-shrink: 0;
+  min-width: 28px; min-height: 28px; padding: 0 6px; border: 0; border-radius: 6px;
+  background: transparent; font: inherit; cursor: pointer; color: var(--muted-foreground, #65666d);
 }
-.agy-es-stop:hover {
-  background: rgba(239, 68, 68, 0.14);
-  color: #ef4444;
-  border-color: rgba(239, 68, 68, 0.4);
-}
+.agy-es-stop:hover { color: var(--foreground, inherit); background: var(--secondary, rgba(128,128,128,0.10)); }
 [${FLOAT_ATTR}] {
   position: fixed;
   right: 12px;
@@ -165,19 +124,20 @@ const CSS = `
   right: 16px;
   width: 420px;
   box-sizing: border-box;
-  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
+  font-family: var(--agy-ov-row-font, var(--agy-lite-font-family, var(--font-sans, inherit)));
+  font-size: var(--agy-ov-row-size, 14px);
   max-width: calc(100vw - 32px);
   max-height: min(76vh, 640px);
   z-index: 4600;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px 16px;
-  border-radius: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-xl, 12px);
   border: 1px solid var(--border);
   background: var(--card, var(--background, #ffffff));
   color: var(--foreground, inherit);
-  box-shadow: 0 16px 40px rgba(0,0,0,0.22);
+  box-shadow: 0 4px 16px rgba(0,0,0,0.13);
   overflow: hidden;
 }
 [${DRAWER_ATTR}] .agy-es-dhdr {
@@ -193,11 +153,11 @@ const CSS = `
   min-height: 0;
 }
 [${DRAWER_ATTR}] .agy-es-dtitle {
-  font-size: 14px; font-weight: 600; line-height: 1.35;
+  font-size: inherit; font-weight: 500; line-height: var(--agy-ov-row-line, 20px);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 [${DRAWER_ATTR}] .agy-es-dhdr { align-items: flex-start; }
-[${DRAWER_ATTR}] .agy-es-dhdr > .agy-es-dot { margin-top: 6px; }
+[${DRAWER_ATTR}] .agy-es-dhdr > .agy-es-dot { margin-top: 3px; }
 [${DRAWER_ATTR}] .agy-es-stop { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
 [${DRAWER_ATTR}] .agy-es-close {
   display: inline-grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0;
@@ -212,10 +172,14 @@ const CSS = `
 [${DRAWER_ATTR}] .agy-es-status[data-status="error"] { color: var(--destructive, #ef4444); background: rgba(239,68,68,0.1); }
 [${DRAWER_ATTR}] .agy-es-status[data-status="cancelled"] { color: var(--muted-foreground); }
 [${DRAWER_ATTR}] .agy-es-session { font-family: ui-monospace, monospace; color: var(--muted-foreground); overflow-wrap: anywhere; }
-[${DRAWER_ATTR}] .agy-es-dmetrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-[${DRAWER_ATTR}] .agy-es-kpi { background: var(--secondary, rgba(128,128,128,0.08)); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; min-width: 0; }
-[${DRAWER_ATTR}] .agy-es-kpi-value { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
-[${DRAWER_ATTR}] .agy-es-kpi-sub { font-size: 12px; color: var(--muted-foreground); margin-top: 3px; }
+[${DRAWER_ATTR}] .agy-es-dmetrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 6px 10px;
+  padding-block: 8px; border-block: 1px solid var(--border, rgba(128,128,128,0.16));
+}
+[${DRAWER_ATTR}] .agy-es-kpi { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+[${DRAWER_ATTR}] .agy-es-kpi-label { color: var(--muted-foreground, #65666d); font-size: 11px; }
+[${DRAWER_ATTR}] .agy-es-kpi-value { font-size: inherit; font-weight: 500; font-variant-numeric: tabular-nums; }
+[${DRAWER_ATTR}] .agy-es-kpi-sub { font-size: 11px; color: var(--muted-foreground, #65666d); }
 [${DRAWER_ATTR}] .agy-es-workspace { font-size: 12px; display: flex; flex-direction: column; gap: 6px; color: var(--muted-foreground); }
 [${DRAWER_ATTR}] .agy-es-cwd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [${DRAWER_ATTR}] .agy-es-files { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -227,26 +191,66 @@ const CSS = `
 [${DRAWER_ATTR}] [data-agy-lite-ext-steps-toggle] { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; padding: 6px 0; background: transparent; color: var(--muted-foreground); cursor: pointer; text-align: left; font-size: 12px; }
 [${DRAWER_ATTR}] [data-agy-lite-ext-steps-toggle]:hover { color: var(--foreground); }
 [${DRAWER_ATTR}] [aria-expanded="false"] .agy-es-chevron { transform: rotate(-90deg); }
-[${DRAWER_ATTR}] .agy-es-dtext { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; padding: 10px 12px; border-radius: 10px; background: var(--secondary, rgba(128,128,128,0.08)); max-height: 240px; overflow-y: auto; }
+[${DRAWER_ATTR}] .agy-es-dtext {
+  font-size: inherit; line-height: 1.5; overflow-wrap: anywhere;
+  max-height: 240px; overflow-y: auto;
+}
+[${DRAWER_ATTR}] .agy-es-dtext p, [${DRAWER_ATTR}] .agy-es-dtext ul, [${DRAWER_ATTR}] .agy-es-dtext pre { margin: 0 0 6px; }
+[${DRAWER_ATTR}] .agy-es-dtext ul { padding-inline-start: 20px; list-style: disc; }
+[${DRAWER_ATTR}] .agy-es-dtext code { font-family: var(--font-mono, monospace); font-size: .88em; }
+[${DRAWER_ATTR}] .agy-es-dtext pre { white-space: pre-wrap; border-inline-start: 2px solid var(--border); padding-inline-start: 8px; }
 [${DRAWER_ATTR}] .agy-es-error { font-size: 13px; padding: 10px 12px; border-radius: 10px; color: var(--destructive, #ef4444); background: rgba(239,68,68,0.08); border: 1px solid color-mix(in srgb, var(--destructive, #ef4444) 25%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-[data-agy-lite-dot-history] {
-  min-width: 0;
-  margin-top: 6px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border, rgba(128,128,128,0.16));
-  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
-}
-.agy-dot-jobs { max-height: min(30vh, 280px); overflow-y: auto; }
-.agy-dot-job { padding: 6px 0; }
-.agy-dot-job[data-status="blocked"] .agy-es-title { color: var(--destructive, #ef4444); }
-.agy-dot-job[data-status="stale"] .agy-es-title { color: var(--muted-foreground); }
-
-@keyframes agy-es-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.85); }
+[${DOT_ATTR}] .agy-dot-jobs { max-height: min(30vh, 280px); overflow-y: auto; }
+[${DOT_ATTR}] .agy-dot-note { padding: 0 12px 4px; }
+@keyframes agy-es-busy { 0%, 100% { opacity: .28; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .agy-es-spinner > i { animation: none; opacity: .65; }
 }
 `;
+
+function statusIcon(status, label) {
+  const active = ['running', 'pending', 'submitting', 'submitted'].includes(status);
+  const complete = ['done', 'completed'].includes(status);
+  const bad = ['error', 'blocked'].includes(status);
+  const shape = active
+    ? el('span', { class:'agy-es-spinner', 'aria-hidden':'true' }, ...Array.from({length:4}, () => el('i')))
+    : svgEl('svg', { width:14, height:14, viewBox:'0 0 24 24', fill:'none', stroke:'currentColor', 'stroke-width':1.55, 'stroke-linecap':'round', 'stroke-linejoin':'round', 'aria-hidden':'true' },
+      svgEl('circle', { cx:12, cy:12, r:9 }),
+      complete ? svgEl('path', { d:'m8 12 2.5 2.5 5-5' })
+        : bad ? svgEl('path', { d:'M12 8v4m0 4h.01' })
+        : svgEl('path', { d:'M12 8v4l3 2' }));
+  return el('span', { class:'agy-es-dot', 'data-status':status, title:label, 'aria-hidden':'true' }, shape);
+}
+
+// Render a small safe subset of worker prose from text nodes. No HTML or links
+// are interpreted, and unsupported Markdown is shown literally.
+function workerOutput(text, lang) {
+  const inline = line => line.split(/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/).filter(Boolean).map(part =>
+    part.charCodeAt(0) === 96 && part.charCodeAt(part.length - 1) === 96 && part.length > 2 ? el('code', null, part.slice(1, -1))
+      : part.startsWith('**') && part.endsWith('**') && part.length > 4 ? el('strong', null, part.slice(2, -2)) : part);
+  const blocks = [];
+  let code = null, items = [];
+  const flushItems = () => { if (items.length) blocks.push(el('ul', null, items)); items = []; };
+  const flushCode = () => { if (code) blocks.push(el('pre', null, el('code', null, code.join('\n')))); code = null; };
+  const all = String(text);
+  const lines = all.slice(0, 30000).split(/\r?\n/);
+  for (const raw of lines.slice(0, 300)) {
+    if (/^\s*\x60{3}\s*$/.test(raw) && code) { flushCode(); continue; }
+    if (code) { code.push(raw); continue; }
+    if (/^\s*\x60{3}\w*\s*$/.test(raw)) { flushItems(); code = []; continue; }
+    const line = raw.trim();
+    const bullet = /^[-*] (.+)$/.exec(line);
+    if (bullet) { items.push(el('li', null, inline(bullet[1]))); continue; }
+    flushItems();
+    if (line) blocks.push(el('p', null, inline(line)));
+  }
+  flushItems();
+  flushCode();
+  if (all.length > 30000 || lines.length > 300) blocks.push(el('p', { class:'agy-es-sub' },
+    tr(lang, 'Bản xem trước đã được rút gọn.', 'Preview truncated.')));
+  return el('div', { class:'agy-es-dtext' }, blocks);
+}
 
 function chevronIcon() {
   return svgEl('svg', { class: 'agy-es-chevron', width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'aria-hidden': 'true' },
@@ -271,20 +275,16 @@ export function formatWorkerSubline(s, lang = 'vi') {
 }
 
 export function findRightSidebarContainer(doc = document) {
-  const row = doc?.querySelector?.(OVERVIEW_ROW_SEL);
-  if (row?.parentNode) return row.parentNode;
-  const host = doc?.querySelector?.(OVERVIEW_HOST_SEL);
-  if (host) return host;
-  return null;
+  return findOverviewLayout(doc).host;
 }
 
-export function selectVisibleExternalWorkers(sessions, convId = '') {
+export function selectVisibleExternalWorkers(sessions, convId = '', limit = 6) {
   const list = Array.isArray(sessions) ? sessions : [];
   const running = list.filter((s) => s?.status === 'running');
   const rest = list.filter((s) => s?.status !== 'running');
   const sameConv = convId ? rest.filter((s) => s?.conversationId === convId) : [];
   const others = convId ? rest.filter((s) => s?.conversationId !== convId) : rest;
-  return [...running, ...sameConv, ...others].slice(0, 6);
+  return [...running, ...sameConv, ...others].slice(0, limit);
 }
 
 // Dot Git stores no conversation or workspace ID. Keep its machine-wide history
@@ -298,9 +298,11 @@ function createDotGitHistory(callRpc) {
   let lang = 'vi';
   let jobs = [];
   let failed = false;
+  let collapsed = false;
 
   function render() {
-    const host = enabled && findRightSidebarContainer();
+    const layout = enabled ? findOverviewLayout() : {};
+    const host = layout.host;
     if (!host || (!jobs.length && !failed)) {
       section?.remove();
       section = null;
@@ -320,26 +322,34 @@ function createDotGitHistory(callRpc) {
     const rows = jobs.map(({ jobId, status, mode, sourcePr, summary, updatedAt }) => [
       jobId, status, mode, sourcePr, typeof summary === 'string' ? summary : '', fmtDateTime(updatedAt),
     ]);
-    const sig = JSON.stringify([lang, failed, rows]);
-    if (section?.parentNode === host && signature === sig) return;
+    const sig = JSON.stringify([lang, failed, collapsed, rows]);
+    if (section?.parentNode === host && signature === sig) { applyOverviewTheme(section, layout); return; }
+    const hadFocus = section?.contains?.(document.activeElement);
     const scroll = section?.querySelector('.agy-dot-jobs')?.scrollTop || 0;
-    const list = el('div', { class: 'agy-dot-jobs' }, rows.map(([id, status, mode, pr, summary, time]) => {
-      const title = [mode === 'ui' ? 'UI' : mode === 'tests' ? tr(lang, 'Kiểm thử', 'Tests') : 'Ping',
-        Number.isSafeInteger(pr) ? 'PR #' + pr : null, labels[status]].filter(Boolean).join(' · ');
-      return el('div', { class: 'agy-dot-job', 'data-agy-lite-dot-job': id, 'data-status': status },
-        el('div', { class: 'agy-es-title', title }, title),
-        el('div', { class: 'agy-es-sub', title: id }, [time, id.slice(0, 8)].filter(Boolean).join(' · ')),
-        summary ? el('div', { class: 'agy-es-sub', title: summary, dir: 'auto' }, summary) : null);
-    }));
-    const next = el('section', { 'data-agy-lite-dot-history': true, 'aria-label': 'Dot Git' },
-      el('div', { class: 'agy-es-title' }, 'Dot Git'),
-      el('div', { class: 'agy-es-sub' }, tr(lang, 'Lịch sử trên máy · mọi hội thoại', 'Local history · all conversations')),
-      failed ? el('div', { class: 'agy-es-sub' }, tr(lang, 'Không đọc được lịch sử.', 'Could not load history.')) : list);
+    const list = el('div', { id: DOT_LIST_ID, class: 'agy-es-list agy-dot-jobs', hidden: collapsed },
+      failed ? el('div', { class: 'agy-es-sub agy-dot-note' }, tr(lang, 'Không đọc được lịch sử.', 'Could not load history.')) : null,
+      jobs.length ? el('div', { class: 'agy-es-sub agy-dot-note' }, tr(lang, 'Lịch sử trên máy · mọi hội thoại', 'Local history · all conversations')) : null,
+      rows.map(([id, status, mode, pr, summary, time]) => {
+        const label = labels[status];
+        const title = [mode === 'ui' ? 'UI' : mode === 'tests' ? tr(lang, 'Kiểm thử', 'Tests') : 'Ping',
+          Number.isSafeInteger(pr) ? 'PR #' + pr : null, label].filter(Boolean).join(' · ');
+        return el('div', { class: 'agy-es-row', 'data-agy-lite-dot-job': id, 'data-status': status },
+          el('div', { class:'agy-es-item' }, statusIcon(status, label),
+            el('div', { class:'agy-es-body' }, el('div', { class:'agy-es-title', title }, title),
+              el('div', { class:'agy-es-sub', title:[id, summary].filter(Boolean).join(' · ') }, [time, id.slice(0, 8), summary].filter(Boolean).join(' · ')))));
+      }));
+    const next = el('section', { [DOT_ATTR]: true, 'aria-label': 'Dot Git' },
+      el('button', { type:'button', class:'agy-es-hdr', 'aria-controls':DOT_LIST_ID, 'aria-expanded':String(!collapsed),
+        onclick: () => { collapsed = !collapsed; render(); section?.querySelector?.('.agy-es-hdr')?.focus?.(); } },
+        el('span', null, 'Dot Git'), jobs.length ? el('span', {class:'agy-es-badge'}, String(jobs.length)) : null, chevronIcon()),
+      list);
     if (section?.parentNode === host) host.replaceChild(next, section);
-    else { section?.remove(); host.append(next); }
+    else { section?.remove(); mountOverviewSection(next, layout, {afterMate:true}); }
+    applyOverviewTheme(next, layout);
     section = next;
     signature = sig;
     list.scrollTop = scroll;
+    if (hadFocus) section?.querySelector?.('.agy-es-hdr')?.focus?.();
   }
 
   // Only read the local cache here. GitHub polling belongs to the MCP job.
@@ -390,6 +400,7 @@ export const externalSubagentsSidebarFeature = {
     const dotHistory = createDotGitHistory(callRpc);
     let sessions = [];
     let collapsed = false;
+    let showAll = false;
     let selectedId = '';
     let sidebarEl = null;
     let floatEl = null;
@@ -397,6 +408,7 @@ export const externalSubagentsSidebarFeature = {
     let pollTimer = null;
     let obsTimer = null;
     let destroyed = false;
+    let focusDrawerOnOpen = false;
     let inFlight = false;
     let rendering = false;
     let lastRenderSig = '';
@@ -405,17 +417,27 @@ export const externalSubagentsSidebarFeature = {
 
     const L = () => getLang(settings);
 
-    const closeDrawer = () => {
+    function focusWorker(id, cancel = false) {
+      const attr = cancel ? 'data-agy-lite-ext-cancel' : 'data-agy-lite-ext-row';
+      const target = [...(sidebarEl?.querySelectorAll?.(`[${attr}]`) || [])].find(el => el.getAttribute(attr) === id);
+      (target || floatEl)?.focus?.();
+    }
+
+    const closeDrawer = (restoreFocus = false) => {
+      const previous = selectedId;
       selectedId = '';
       stepsExpanded.clear();
       lastDrawerSig = '';
       drawerEl?.remove?.();
       drawerEl = null;
+      if (restoreFocus) focusWorker(previous);
     };
 
     const onKeyDown = (ev) => {
       if (ev?.key === 'Escape' && drawerEl) {
-        closeDrawer();
+        ev.preventDefault?.();
+        ev.stopPropagation?.();
+        closeDrawer(true);
         lastRenderSig = '';
         render();
       }
@@ -453,14 +475,14 @@ export const externalSubagentsSidebarFeature = {
       const rect = sidebarEl?.getBoundingClientRect?.();
       const viewport = globalThis.innerWidth;
       let right = 16;
-      let maxWidth = viewport > 0 ? Math.min(420, Math.max(220, viewport - 32)) : 420;
+      let maxWidth = viewport > 0 ? Math.min(420, Math.max(0, viewport - 32)) : 420;
       if (rect?.left > 0 && viewport > 0) {
         const available = Math.floor(rect.left - 24);
         if (available >= 260) {
           right = Math.round(viewport - rect.left + 12);
           maxWidth = Math.min(420, available);
         } else {
-          maxWidth = Math.max(220, viewport - 32);
+          maxWidth = Math.max(0, viewport - 32);
         }
       }
       const value = `${right}px`;
@@ -490,6 +512,8 @@ export const externalSubagentsSidebarFeature = {
         JSON.stringify(s.steps), JSON.stringify(s.touchedFiles), s.text, stepsExpanded.get(s.sessionId) ?? '', lang,
       ].join('|');
       if (drawerEl?.isConnected && drawerSig === lastDrawerSig) { positionDrawer(); return; }
+      const active = document.activeElement;
+      const oldFocus = drawerEl?.contains?.(active) ? active : null;
       const sameWorker = drawerEl?.getAttribute?.(DRAWER_ATTR) === s.sessionId;
       const prevScrollTop = sameWorker ? (drawerEl?.querySelector?.('.agy-es-dscroll')?.scrollTop || 0) : 0;
       const prevTextScrollTop = sameWorker ? (drawerEl?.querySelector?.('.agy-es-dtext')?.scrollTop || 0) : 0;
@@ -521,7 +545,7 @@ export const externalSubagentsSidebarFeature = {
         class: 'agy-es-close',
         'aria-label': tr(lang, 'Đóng', 'Close'),
         'data-agy-lite-ext-close': 'true',
-        onclick: () => { closeDrawer(); render(); },
+        onclick: () => { closeDrawer(true); render(); },
       }, svgEl('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' },
         svgEl('path', { d: 'M6 6l12 12M18 6 6 18' }))));
 
@@ -529,20 +553,21 @@ export const externalSubagentsSidebarFeature = {
       const stepCount = Array.isArray(s.steps) ? steps.length : (Number(s.stepsCount) || 0);
       const speed = Number.isFinite(s.avgTps) && s.avgTps > 0 ? s.avgTps
         : (Number.isFinite(s.latestTps) && s.latestTps > 0 ? s.latestTps : null);
-      const kpi = (value, sub = '') => el('div', { class: 'agy-es-kpi' },
+      const kpi = (label, value, sub = '') => el('div', { class: 'agy-es-kpi' },
+        el('div', { class: 'agy-es-kpi-label' }, label),
         el('div', { class: 'agy-es-kpi-value' }, value),
         sub ? el('div', { class: 'agy-es-kpi-sub' }, sub) : null);
       const scrollKids = [el('div', { class: 'agy-es-dmetrics' },
-        kpi(`in ${formatTokens(inp)}`, cached > 0 ? `cache ${formatTokens(cached)} (${cachePct}%)` : ''),
-        kpi(`out ${formatTokens(out)}`),
-        kpi(speed == null ? '—' : `${speed} tok/s`),
-        kpi(elapsedSec || '—', `${stepCount} ${tr(lang, 'bước', 'steps')}`))];
+        kpi(tr(lang, 'Token vào', 'Input'), formatTokens(inp), cached > 0 ? `cache ${formatTokens(cached)} (${cachePct}%)` : ''),
+        kpi(tr(lang, 'Token ra', 'Output'), formatTokens(out)),
+        kpi(tr(lang, 'Tốc độ', 'Speed'), speed == null ? '—' : `${speed} tok/s`),
+        kpi(tr(lang, 'Thời gian', 'Duration'), elapsedSec || '—', `${stepCount} ${tr(lang, 'bước', 'steps')}`))];
 
       if (s.error) scrollKids.push(el('div', { class: 'agy-es-error', role: 'alert' }, s.error));
       if (s.text) {
         scrollKids.push(el('section', { class: 'agy-es-output' },
           el('div', { class: 'agy-es-section-title' }, tr(lang, 'Kết quả', 'Output')),
-          el('div', { class: 'agy-es-dtext' }, String(s.text))));
+          workerOutput(s.text, lang)));
       }
       const files = Array.isArray(s.touchedFiles) ? s.touchedFiles : [];
       if (s.cwd || files.length) {
@@ -571,7 +596,7 @@ export const externalSubagentsSidebarFeature = {
       const title = s.role || s.model || s.sessionId;
       const nextDrawer = el('div', { [DRAWER_ATTR]: s.sessionId, role: 'dialog', 'aria-label': title },
         el('div', { class: 'agy-es-dhdr' },
-          el('span', { class: 'agy-es-dot', 'data-status': s.status || 'completed' }),
+          statusIcon(s.status || 'completed', statusLabels[s.status]),
           el('div', { class: 'agy-es-body' }, el('div', { class: 'agy-es-dtitle', title }, title)),
           ...actions),
         el('div', { class: 'agy-es-meta' },
@@ -586,7 +611,15 @@ export const externalSubagentsSidebarFeature = {
         document.body?.append?.(nextDrawer);
       }
       drawerEl = nextDrawer;
+      applyOverviewTheme(drawerEl, findOverviewLayout());
       positionDrawer();
+      if (focusDrawerOnOpen || Boolean(oldFocus)) {
+        const attr = ['data-agy-lite-ext-close', 'data-agy-lite-ext-steps-toggle', 'data-agy-lite-ext-cancel', 'data-agy-lite-ext-delete']
+          .find(name => oldFocus?.hasAttribute?.(name));
+        (drawerEl.querySelector?.(attr ? `[${attr}]` : '[data-agy-lite-ext-close]')
+          || drawerEl.querySelector?.('[data-agy-lite-ext-close]'))?.focus?.();
+        focusDrawerOnOpen = false;
+      }
       const nextScroll = drawerEl?.querySelector?.('.agy-es-dscroll');
       if (nextScroll) nextScroll.scrollTop = prevScrollTop;
       const nextText = drawerEl?.querySelector?.('.agy-es-dtext');
@@ -601,16 +634,21 @@ export const externalSubagentsSidebarFeature = {
           && settings.externalSubagents !== false
           && settings.externalSubagentsSidebar !== false;
         const convId = currentConversationId(globalThis.location?.pathname);
-        const visible = enabled ? selectVisibleExternalWorkers(sessions, convId) : [];
-        const runningCount = visible.filter((s) => s.status === 'running').length;
-        const anchor = enabled ? findRightSidebarContainer(document) : null;
+        const ordered = enabled ? selectVisibleExternalWorkers(sessions, convId, Infinity) : [];
+        const visible = showAll ? ordered : ordered.slice(0, 6);
+        const runningCount = ordered.filter((s) => s.status === 'running').length;
+        const layout = enabled ? findOverviewLayout() : {};
+        const anchor = layout.host;
         const lang = L();
-        const sig = [
-          enabled ? 1 : 0, anchor ? 'sb' : 'fl', collapsed ? 1 : 0, selectedId, lang,
-          ...visible.map((s) => `${s.sessionId}:${s.status}:${Array.isArray(s.steps) ? s.steps.length : 0}:${s.usage?.input || 0}:${s.usage?.cacheRead || 0}:${s.avgTps ?? ''}:${String(s.text || '').length}`),
-        ].join('|');
+        // The native-style rows only show status and title. A streaming text or
+        // token update must not remount the section or restart its animation.
+        const sig = JSON.stringify([enabled, anchor ? 'sb' : 'fl', collapsed, selectedId, lang, showAll, ordered.length, runningCount,
+          visible.map((s) => [s.sessionId, s.status, s.role, s.model]),
+          !anchor && visible[0] ? formatWorkerSubline(visible[0], lang) : '',
+        ]);
         const alreadyMounted = anchor ? sidebarEl?.parentNode === anchor : (runningCount > 0 ? Boolean(floatEl?.isConnected) : !floatEl);
         if (sig === lastRenderSig && alreadyMounted) {
+          applyOverviewTheme(sidebarEl, layout);
           renderDrawer();
           return;
         }
@@ -629,69 +667,70 @@ export const externalSubagentsSidebarFeature = {
           floatEl?.remove?.();
           floatEl = null;
 
-          const badgeText = runningCount > 0
-            ? `${runningCount} ${tr(lang, 'chạy', 'run')}`
-            : String(visible.length);
+          const badgeText = String(ordered.length);
 
           const hdr = el('button', {
             type: 'button',
             class: 'agy-es-hdr',
             'data-agy-lite-ext-toggle': 'true',
             'aria-expanded': String(!collapsed),
-            onclick: () => { collapsed = !collapsed; lastRenderSig = ''; render(); },
+            'aria-controls': EXT_LIST_UID,
+            onclick: () => { collapsed = !collapsed; lastRenderSig = ''; render(); sidebarEl?.querySelector?.('.agy-es-hdr')?.focus?.(); },
           },
             el('span', null, tr(lang, 'Subagent ngoài', 'External Subagents')),
             el('span', { class: 'agy-es-badge', 'data-running': String(runningCount > 0) }, badgeText),
             chevronIcon());
 
-          const list = el('div', { class: 'agy-es-list' }, visible.map((s) => {
-            const rowKids = [
-              el('span', { class: 'agy-es-dot', 'data-status': s.status || 'completed' }),
-              el('div', { class: 'agy-es-body' },
-                el('div', { class: 'agy-es-title', title: s.role || s.model || s.sessionId }, s.role || s.model || s.sessionId.slice(0, 12)),
-                el('div', { class: 'agy-es-sub' }, formatWorkerSubline(s, lang))),
-            ];
-            if (s.status === 'running') {
-              rowKids.push(el('button', {
-                type: 'button',
-                class: 'agy-es-stop',
-                title: tr(lang, 'Dừng subagent này', 'Stop this subagent'),
-                'data-agy-lite-ext-cancel': s.sessionId,
-                onclick: (ev) => void handleCancel(s.sessionId, ev),
-              }, '■'));
-            }
+          const list = el('div', { id: EXT_LIST_UID, class: 'agy-es-list', hidden: collapsed }, visible.map((s) => {
+            const title = s.role || s.model || s.sessionId.slice(0, 12);
+            const states = {running:tr(lang, 'Đang chạy', 'Running'), completed:tr(lang, 'Hoàn tất', 'Completed'),
+              error:tr(lang, 'Lỗi', 'Error'), cancelled:tr(lang, 'Đã hủy', 'Cancelled')};
+            const label = states[s.status] || states.completed;
+            const selected = selectedId === s.sessionId;
             const toggleRow = () => {
               stepsExpanded.clear();
-              selectedId = selectedId === s.sessionId ? '' : s.sessionId;
+              selectedId = selected ? '' : s.sessionId;
               lastRenderSig = '';
               lastDrawerSig = '';
+              focusDrawerOnOpen = !selected;
               render();
+              if (selected) focusWorker(s.sessionId);
             };
-            return el('div', {
-              role: 'button',
-              tabindex: '0',
-              class: 'agy-es-row',
-              'data-agy-lite-ext-row': s.sessionId,
-              'data-selected': String(selectedId === s.sessionId),
-              onclick: toggleRow,
-              onkeydown: (ev) => {
-                if (ev?.target && ev.target !== ev.currentTarget) return;
-                if (ev?.key === 'Enter' || ev?.key === ' ') {
-                  ev?.preventDefault?.();
-                  toggleRow();
-                }
-              },
-            }, ...rowKids);
+            const item = el('button', { type:'button', class:'agy-es-item', title,
+              'aria-label': `${title} · ${label}`, 'aria-haspopup':'dialog', 'aria-expanded':String(selected),
+              'data-agy-lite-ext-row':s.sessionId, 'data-selected':String(selected), onclick:toggleRow },
+              statusIcon(s.status || 'completed', label),
+              el('div', { class:'agy-es-body' }, el('div', { class:'agy-es-title' }, title)));
+            const stop = s.status === 'running' ? el('button', { type:'button', class:'agy-es-stop',
+              'aria-label':tr(lang, 'Dừng subagent này', 'Stop this subagent'),
+              'data-agy-lite-ext-cancel':s.sessionId, onclick: (event) => void handleCancel(s.sessionId, event)
+            }, svgEl('svg', {width:13,height:13,viewBox:'0 0 24 24',fill:'currentColor','aria-hidden':'true'},
+              svgEl('rect', {x:6,y:6,width:12,height:12,rx:2}))) : null;
+            return el('div', { class:'agy-es-row', 'data-selected':String(selected) }, item, stop);
           }));
-
-          const nextSidebar = el('div', { [SIDEBAR_ATTR]: '', 'data-collapsed': String(collapsed) }, hdr, list);
-          if (sidebarEl?.parentNode === anchor) {
-            anchor.replaceChild(nextSidebar, sidebarEl);
-          } else {
+          if (ordered.length > 6) list.append(el('button', { type:'button', class:'agy-es-more',
+            'data-agy-lite-ext-more':true,
+            onclick: () => {
+              showAll = !showAll; render();
+              sidebarEl?.querySelector?.('.agy-es-more')?.focus?.();
+            },
+          }, showAll ? tr(lang, 'Thu gọn', 'Show fewer') : tr(lang, 'Xem tất cả', 'See all')));
+          const active = document.activeElement;
+          const oldFocus = sidebarEl?.contains?.(active) ? active : null;
+          const nextSidebar = el('section', { [SIDEBAR_ATTR]: '', 'data-collapsed': String(collapsed) }, hdr, list);
+          if (sidebarEl?.parentNode === anchor) anchor.replaceChild(nextSidebar, sidebarEl);
+          else {
             sidebarEl?.remove?.();
-            anchor.append(nextSidebar);
+            mountOverviewSection(nextSidebar, layout, {mate:anchor.querySelector?.(`[${DOT_ATTR}]`)});
           }
+          applyOverviewTheme(nextSidebar, layout);
           sidebarEl = nextSidebar;
+          if (oldFocus) {
+            const worker = oldFocus.getAttribute?.('data-agy-lite-ext-row');
+            const cancel = oldFocus.getAttribute?.('data-agy-lite-ext-cancel');
+            if (worker || cancel) focusWorker(worker || cancel, Boolean(cancel));
+            else hdr.focus?.();
+          }
         } else {
           sidebarEl?.remove?.();
           sidebarEl = null;
@@ -702,12 +741,13 @@ export const externalSubagentsSidebarFeature = {
               [FLOAT_ATTR]: '',
               onclick: () => {
                 selectedId = selectedId ? '' : (active?.sessionId || '');
+                focusDrawerOnOpen = Boolean(selectedId);
                 lastRenderSig = '';
                 lastDrawerSig = '';
                 render();
               },
             },
-              el('span', { class: 'agy-es-dot', 'data-status': 'running' }),
+              statusIcon('running', tr(lang, 'Đang chạy', 'Running')),
               el('span', null, `${runningCount} ${tr(lang, 'Subagent ngoài', 'External')}`),
               active ? el('span', { class: 'agy-es-sub' }, formatWorkerSubline(active, lang)) : null);
             if (floatEl?.parentNode) floatEl.parentNode.replaceChild(nextFloat, floatEl);
