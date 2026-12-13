@@ -4,7 +4,7 @@ import { getLang, tr } from '../core/i18n.js';
 import { currentConversationId } from '../core/conversation.js';
 import { formatTokens } from '../core/format.js';
 import { brandIcon, resolveBrand } from '../core/brand-icons.js';
-import { inferContextWindow, formatContextWindow } from '../../lib/model-meta.mjs';
+import { EXTERNAL_THINKING_LEVELS, inferContextWindow, formatContextWindow } from '../../lib/model-meta.mjs';
 import { flexAnchor } from './composer-bar.js';
 import { providerValues } from '../core/bindings.js';
 import {
@@ -367,10 +367,7 @@ export const externalModelFeature = {
     let threadHostEl = null;
     let threadEl = null;
     let hiddenWelcomeEls = [];
-    let pollTimer = null;
-    let pollConvKey = '';
-    let pollErrorCount = 0;
-    let pollInFlight = false;
+    const pollsByConv = new Map();
     let disposed = false;
 
     const enabledProviders = () => providers.filter((p) => p && p.enabled !== false);
@@ -398,7 +395,6 @@ export const externalModelFeature = {
     let customCwd = '';
     let lastMenuContext = { kind: 'composer', at: 0 };
     let menuObserver = null;
-    const boundNativeMenus = [];
     let composerExtTargetMode = (settings.externalMode === 'orchestrator' ? 'orchestrator' : 'direct');
     let nativeBaselineSig = '';
     let activeTriggerRef = null;
@@ -833,68 +829,79 @@ export const externalModelFeature = {
       return threadEl;
     }
 
-    function stopPolling() {
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-      pollConvKey = '';
-      pollErrorCount = 0;
-      pollInFlight = false;
+    function stopPolling(convKey) {
+      const poll = pollsByConv.get(convKey);
+      if (!poll) return;
+      clearInterval(poll.timer);
+      pollsByConv.delete(convKey);
     }
 
-    function startPolling(targetConvKey = convKeyOf()) {
-      const st = sessionsByConv.get(targetConvKey) || getConvState();
-      if (!st.currentSessionId || disposed) return;
-      if (pollTimer && pollConvKey === targetConvKey) return;
-      if (pollTimer) stopPolling();
-      pollConvKey = targetConvKey;
-      pollErrorCount = 0;
-      pollInFlight = false;
-      pollTimer = setInterval(async () => {
-        if (pollInFlight) return;
-        const curSt = sessionsByConv.get(pollConvKey);
-        if (disposed || !curSt || !curSt.currentSessionId) { stopPolling(); return; }
-        pollInFlight = true;
+    function drainQueue(st, convKey) {
+      const next = st.pendingQueue.shift();
+      if (next) void executePrompt(next, null, st, convKey);
+    }
+
+    function startPolling(convKey) {
+      const st = sessionsByConv.get(convKey);
+      if (!st?.currentSessionId || disposed || pollsByConv.has(convKey)) return;
+      const poll = { timer: null, inFlight: false, errors: 0 };
+      const isCurrent = () => !disposed && pollsByConv.get(convKey) === poll;
+      const renderIfVisible = () => {
+        if (convKeyOf() === convKey && threadEl) renderThread();
+      };
+      poll.timer = setInterval(async () => {
+        if (!isCurrent() || poll.inFlight) return;
+        if (!st.currentSessionId) { stopPolling(convKey); return; }
+        poll.inFlight = true;
         try {
-          const res = await callRpc('external.poll', { sessionId: curSt.currentSessionId });
+          const res = await callRpc('external.poll', { sessionId: st.currentSessionId });
+          if (!isCurrent()) return;
           if (res?.ok) {
-            pollErrorCount = 0;
-            curSt.sessionData = res;
+            poll.errors = 0;
+            st.sessionData = res;
             if (res.status !== 'running') {
-              const finishedKey = pollConvKey;
-              stopPolling();
-              if (curSt.pendingQueue.length > 0) {
-                const nextItem = curSt.pendingQueue.shift();
-                void executePrompt(nextItem.text, nextItem.inputBox, curSt, finishedKey);
-              }
+              stopPolling(convKey);
+              drainQueue(st, convKey);
             }
-            if (convKeyOf() === targetConvKey && threadEl) renderThread();
-          } else {
-            pollErrorCount += 1;
-            const code = res?.code || '';
-            if (code === 'session-not-found' || pollErrorCount >= 15) {
-              stopPolling();
-              if (res?.error && curSt.sessionData) {
-                curSt.sessionData = { ...curSt.sessionData, status: 'error', error: res.error };
-              }
-              if (convKeyOf() === targetConvKey && threadEl) renderThread();
+            renderIfVisible();
+          } else if (++poll.errors >= 15 || res?.code === 'session-not-found') {
+            stopPolling(convKey);
+            if (res?.error && st.sessionData) {
+              st.sessionData = { ...st.sessionData, status: 'error', error: res.error };
             }
+            renderIfVisible();
           }
         } catch (err) {
-          pollErrorCount += 1;
-          if (pollErrorCount >= 15) {
-            stopPolling();
-            if (curSt.sessionData) {
-              curSt.sessionData = { ...curSt.sessionData, status: 'error', error: String(err?.message ?? err) };
+          if (!isCurrent()) return;
+          if (++poll.errors >= 15) {
+            stopPolling(convKey);
+            if (st.sessionData) {
+              st.sessionData = { ...st.sessionData, status: 'error', error: String(err?.message ?? err) };
             }
-            if (convKeyOf() === targetConvKey && threadEl) renderThread();
+            renderIfVisible();
           }
         } finally {
-          pollInFlight = false;
+          poll.inFlight = false;
         }
       }, POLL_MS);
+      pollsByConv.set(convKey, poll);
     }
 
-    async function executePrompt(text, inputBox = null, convState = getConvState(), convKey = convKeyOf()) {
-      const ref = settings.externalDefaultModel || '';
+    function snapshotPrompt(text) {
+      const target = settings.externalDefaultModel || '';
+      const level = getThinkingMemory(target) || String(settings.externalThinkingLevel || '').trim().toLowerCase();
+      return {
+        text,
+        target,
+        cwd: customCwd.trim() || activeWorkspaceFromStore(ctx.caps?.store),
+        conversationId: currentConversationId(globalThis.location?.pathname) || undefined,
+        mode: useAgentTools ? 'agent' : 'chat',
+        thinkingLevel: EXTERNAL_THINKING_LEVELS.includes(level) ? level : '',
+      };
+    }
+
+    async function executePrompt(request, inputBox, convState, convKey) {
+      const { text, target: ref, cwd, conversationId, mode, thinkingLevel } = request;
       if (!ref || !isRefEnabled(ref)) {
         convState.sessionData = {
           status: 'error',
@@ -903,8 +910,10 @@ export const externalModelFeature = {
             : tr(L(), 'Nhà cung cấp của model này đang tắt. Hãy bật lại hoặc chọn model khác.', 'The provider for this model is disabled. Re-enable it or pick another model.'),
           messages: convState.sessionData?.messages || [],
         };
-        ensureInlineThread();
-        renderThread();
+        if (convKeyOf() === convKey) {
+          ensureInlineThread();
+          renderThread();
+        }
         return;
       }
       // Show optimistic user message right away inside the main chat viewport
@@ -916,23 +925,21 @@ export const externalModelFeature = {
         messages: [...prevMsgs, { role: 'user', content: text }],
       };
       if (inputBox) clearNativeComposer(inputBox);
-      ensureInlineThread();
-      renderThread();
+      if (convKeyOf() === convKey) {
+        ensureInlineThread();
+        renderThread();
+      }
 
-      const cwd = customCwd.trim() || activeWorkspaceFromStore(ctx.caps?.store);
-      const cid = currentConversationId(globalThis.location?.pathname);
-      const memLvl = getThinkingMemory(ref) || String(settings.externalThinkingLevel || '').trim().toLowerCase();
-      const effThinking = ['off', 'low', 'medium', 'high'].includes(memLvl) ? memLvl : '';
       try {
         const res = await callRpc('external.run', {
           sessionId: convState.currentSessionId || undefined,
           target: ref,
           prompt: text,
           cwd,
-          conversationId: cid || undefined,
+          conversationId,
           permission: settings.externalPermission || 'ask',
-          mode: useAgentTools ? 'agent' : 'chat',
-          thinkingLevel: effThinking,
+          mode,
+          thinkingLevel,
           waitMs: 0,
         });
         if (res?.ok) {
@@ -944,13 +951,12 @@ export const externalModelFeature = {
           }
           if (res.status === 'running') {
             startPolling(convKey);
-          } else if (convState.pendingQueue.length > 0) {
-            const nextItem = convState.pendingQueue.shift();
-            void executePrompt(nextItem.text, nextItem.inputBox, convState, convKey);
+          } else {
+            drainQueue(convState, convKey);
           }
         } else if (res?.code === 'session-busy') {
           // Sidecar session still finishing: queue cleanly & keep polling instead of throwing an error modal
-          convState.pendingQueue.push({ text, inputBox: null });
+          convState.pendingQueue.unshift(request);
           startPolling(convKey);
         } else {
           convState.sessionData = { ...(convState.sessionData || { messages: [] }), status: 'error', error: res?.error || 'Không gửi được yêu cầu.' };
@@ -973,19 +979,21 @@ export const externalModelFeature = {
       if (!text) return;
       const convKey = convKeyOf();
       const st = getConvState();
+      const request = snapshotPrompt(text);
       if (st.sessionData?.status === 'running') {
-        st.pendingQueue.push({ text, inputBox: null });
+        st.pendingQueue.push(request);
         if (inputBox) clearNativeComposer(inputBox);
         ensureInlineThread();
         renderThread();
         startPolling(convKey);
         return;
       }
-      await executePrompt(text, inputBox, st, convKey);
+      await executePrompt(request, inputBox, st, convKey);
     }
 
     function renderThread() {
       if (!threadEl) return;
+      const convKey = convKeyOf();
       const st = getConvState();
       const sData = st.sessionData;
       const queued = st.pendingQueue;
@@ -1026,9 +1034,9 @@ export const externalModelFeature = {
                 onclick: async () => {
                   st.pendingQueue = [];
                   await callRpc('external.cancel', { sessionId: st.currentSessionId });
-                  stopPolling();
+                  stopPolling(convKey);
                   if (st.sessionData) st.sessionData.status = 'cancelled';
-                  renderThread();
+                  if (convKeyOf() === convKey) renderThread();
                 },
               }, tr(lang, 'Dừng', 'Stop'))
             : null,
@@ -1037,7 +1045,7 @@ export const externalModelFeature = {
             class: BTN_CLS,
             'data-agy-lite-dc-new': true,
             onclick: () => {
-              stopPolling();
+              stopPolling(convKey);
               st.currentSessionId = '';
               st.sessionData = null;
               st.pendingQueue = [];
@@ -1208,11 +1216,10 @@ export const externalModelFeature = {
       if (popoverEl && !t?.closest?.(`[${POPOVER_ATTR}], [${PILL_ATTR}]`)) {
         closePopover();
       }
-      // If user clicked a leaf menuitem inside ANY native [role="menu"] (including tier submenus like Low/Medium/High/Extra High),
-      // switch back from 'direct' to 'native' even if they chose the same underlying model+tier!
+      // Only a native composer model menu (or an associated tier submenu) can leave Direct.
       if ((settings.externalMode || 'native') === 'direct') {
         const mi = t?.closest?.('[role="menuitem"],[role="menuitemradio"],[role="option"]');
-        if (mi
+        if (mi && isNativeComposerChoice(mi)
           && !mi.closest?.(`[data-agy-lite-native-ext-section],[data-agy-lite-thinking-popover],[data-agy-lite-thinking-trigger],[${POPOVER_ATTR}]`)
           && !mi.hasAttribute?.('data-agy-lite-native-ext-item')
           && mi.getAttribute?.('aria-haspopup') !== 'menu') {
@@ -1261,7 +1268,6 @@ export const externalModelFeature = {
     function isNativeModelMenu(menu) {
       if (!menu || menu.nodeType !== 1) return false;
       if (menu.hasAttribute?.(POPOVER_ATTR) || menu.hasAttribute?.('data-agy-lite-select-popup')) return false;
-      if (menu.querySelector?.('[data-agy-lite-native-ext-section]')) return false;
       const txt = String(menu.textContent || '');
       let hits = 0;
       if (/Gemini\s+4/i.test(txt)) hits++;
@@ -1269,6 +1275,28 @@ export const externalModelFeature = {
       if (/Orchestrator/i.test(txt)) hits++;
       if (/View Usage|Xem mức sử dụng/i.test(txt)) hits++;
       return hits >= 2;
+    }
+
+    function isNativeComposerChoice(item) {
+      const roleMenu = '[role="menu"],[role="listbox"]';
+      const isComposerMenu = (menu) => !menu.closest?.('[role="dialog"]') && isNativeModelMenu(menu);
+      for (let menu = item.closest?.(roleMenu); menu; menu = menu.parentElement?.closest?.(roleMenu)) {
+        if (isComposerMenu(menu)) return true;
+        // Portalled tier menus can point back to the composer menu trigger through ARIA.
+        const labelIds = String(menu.getAttribute?.('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+        for (const id of labelIds) {
+          const parentMenu = document.getElementById?.(id)?.closest?.(roleMenu);
+          if (parentMenu && parentMenu !== menu && isComposerMenu(parentMenu)) return true;
+        }
+        const id = menu.getAttribute?.('id');
+        if (!id) continue;
+        for (const trigger of document.querySelectorAll?.('[aria-controls],[aria-owns]') ?? []) {
+          const ids = `${trigger.getAttribute('aria-controls') || ''} ${trigger.getAttribute('aria-owns') || ''}`.split(/\s+/);
+          const parentMenu = ids.includes(id) ? trigger.closest?.(roleMenu) : null;
+          if (parentMenu && parentMenu !== menu && isComposerMenu(parentMenu)) return true;
+        }
+      }
+      return false;
     }
 
     function dismissNativeMenu(menu) {
@@ -1283,7 +1311,7 @@ export const externalModelFeature = {
 
     function injectIntoNativeModelMenu(menu) {
       if (disposed || settings.externalInNativeMenu === false) return;
-      if (!isNativeModelMenu(menu)) return;
+      if (!isNativeModelMenu(menu) || menu.querySelector?.('[data-agy-lite-native-ext-section]')) return;
       const items = allExternalModels();
       if (!items.length) return;
 
@@ -1297,27 +1325,6 @@ export const externalModelFeature = {
 
       const lang = L();
       let effTargetMode = isOrchestratorMenu ? 'orchestrator' : composerExtTargetMode;
-
-      if (!menu.hasAttribute?.('data-agy-lite-native-bound')) {
-        menu.setAttribute?.('data-agy-lite-native-bound', 'true');
-        const onMenuClick = (ev) => {
-          if (disposed) return;
-          if (ev.target?.closest?.('[data-agy-lite-native-ext-section],[data-agy-lite-thinking-popover],[data-agy-lite-thinking-trigger]')) return;
-          const nativeItem = ev.target?.closest?.('[role="menuitem"],[role="option"],button');
-          if (!nativeItem) return;
-          const nt = String(nativeItem.textContent || '');
-          if (/View Usage|Xem mức sử dụng|Upgrade|Nâng cấp/i.test(nt)) return;
-          if (nativeItem.getAttribute?.('aria-haspopup') === 'menu') return;
-          closeActiveThinkingPopover();
-          if ((settings.externalMode || 'native') === 'direct') {
-            nativeBaselineSig = '';
-            clearPrimaryFace();
-            void patchSetting({ externalMode: 'native' });
-          }
-        };
-        menu.addEventListener?.('click', onMenuClick, true);
-        boundNativeMenus.push([menu, onMenuClick]);
-      }
 
       const sectionWrap = el('div', {
         'data-agy-lite-native-ext-section': effTargetMode,
@@ -1551,13 +1558,9 @@ export const externalModelFeature = {
       unsubTick?.();
       menuObserver?.disconnect?.();
       menuObserver = null;
-      for (const [m, fn] of boundNativeMenus.splice(0)) {
-        m.removeEventListener?.('click', fn, true);
-        m.removeAttribute?.('data-agy-lite-native-bound');
-      }
       closeActiveThinkingPopover();
       clearPrimaryFace();
-      stopPolling();
+      for (const key of pollsByConv.keys()) stopPolling(key);
       unmountInlineThread();
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);

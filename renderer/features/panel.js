@@ -440,13 +440,13 @@ export function createPanelFeature() {
             : s.kind === 'model-ref'
               ? el('div', { class: 'flex items-center gap-2' },
                   el('span', { class: 'text-sm text-secondary-foreground truncate max-w-[180px]', 'data-agy-lite-setting': s.key }, formatModelRefLabel(settings[s.key])),
-                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; loadProviders(); render(); } }, tr(lang, 'Chọn…', 'Choose…')))
+                  el('button', { type: 'button', class: C.btn, disabled: off, onclick: () => { page = 'providers'; query = ''; searchEl.value = ''; loadProviders(); loadApprovals(); render(); } }, tr(lang, 'Chọn…', 'Choose…')))
               : switchCtl(s, off, labelId, descId));
         return rowEl(s.label + (missing ? tr(lang, ' (chưa có)', ' (unavailable)') : ''), s.description, ctl, { off, id: s.key });
       }
 
       function formatModelRefLabel(ref) {
-        if (!ref || typeof ref !== 'string' || !ref.includes('::')) return 'Chưa chọn';
+        if (!ref || typeof ref !== 'string' || !ref.includes('::')) return tr(L(), 'Chưa chọn', 'Not selected');
         const sep = ref.indexOf('::');
         const pid = ref.slice(0, sep);
         const m = ref.slice(sep + 2);
@@ -651,7 +651,13 @@ export function createPanelFeature() {
             class: TEXTAREA_CLS,
             placeholder: tr(lang, 'Mỗi dòng hoặc phân cách dấu phẩy 1 model ID…', 'One model ID per line or comma-separated…'),
             'data-agy-lite-prov-models': true,
-            oninput: (ev) => { f.modelsText = ev.target.value ?? ''; },
+            oninput: (ev) => {
+              f.modelsText = ev.target.value ?? '';
+              const ids = new Set(f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean));
+              const nextMeta = renderModelMeta(ids);
+              metaWrap.replaceChildren(...(nextMeta ? [nextMeta] : []));
+              for (const [id, chip] of modelChips) chip.className = modelChipClass(ids.has(id));
+            },
           }, f.modelsText);
           const serviceTierSel = el('select', {
             'data-agy-lite-prov-service-tier': true,
@@ -680,7 +686,85 @@ export function createPanelFeature() {
             f.modelsText = cur.join('\n');
             render();
           };
+          const modelChipClass = (selected) => `px-2 py-0.5 rounded-full text-sm border transition-colors cursor-pointer ${selected ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border hover:text-foreground'}`;
           const selectedModels = new Set(f.modelsText.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean));
+
+          function renderModelMeta(selectedModels) {
+            return selectedModels.size > 0
+                ? el('div', { class: 'flex flex-col gap-1.5 pt-2 border-t border-border mt-1 max-h-72 overflow-y-auto', 'data-agy-lite-prov-model-meta': true, 'data-native-scrollbar': '' },
+                    el('div', { class: 'flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground px-0.5' },
+                      el('span', { class: 'flex-1' }, tr(lang, 'Tùy chỉnh từng model', 'Per-model overrides')),
+                      el('div', { class: 'flex items-center gap-1.5 shrink-0' },
+                        el('span', { class: 'w-20 text-right' }, 'Context'),
+                        el('span', { class: 'w-[76px] text-center' }, 'Thinking'),
+                        el('span', { class: 'w-[90px] text-center' }, tr(lang, 'Kiểu gửi', 'Protocol')))),
+                    ...[...selectedModels].map((m) => {
+                      const meta = f.modelMeta?.[m] || {};
+                      const bId = resolveBrand(m, f.name, f.protocol, meta.brand || f.brand || '');
+                      const autoCtx = formatContextWindow(f.contextWindow || inferContextWindow(m)) || '128K';
+                      const curCtxVal = meta.contextWindow ? formatContextWindow(meta.contextWindow) : '';
+                      const setMeta = (patch) => {
+                        f.modelMeta = { ...(f.modelMeta || {}), [m]: { ...(f.modelMeta?.[m] || {}), ...patch } };
+                      };
+                      const ctxInp = el('input', {
+                        type: 'text',
+                        value: curCtxVal,
+                        placeholder: autoCtx,
+                        title: tr(lang, 'Context window (VD: 128K, 256K, 1M)', 'Context window (e.g. 128K, 256K, 1M)'),
+                        'data-agy-lite-prov-ctx': m,
+                        class: 'h-7 w-20 px-2 rounded-lg bg-muted border border-border text-xs text-foreground text-right tabular-nums outline-none',
+                        oninput: (ev) => {
+                          const raw = String(ev?.target?.value ?? '');
+                          const parsed = parseContextWindowInput(raw);
+                          setMeta({ contextWindow: parsed || undefined });
+                        },
+                      });
+                      const presetSel = el('select', {
+                        'data-agy-lite-prov-think-preset': m,
+                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
+                        onchange: (ev) => { setMeta({ thinkingPreset: ev?.target?.value || 'auto' }); },
+                      }, [
+                        ['auto', tr(lang, 'Tự động', 'Auto')],
+                        ['5-step', tr(lang, '5 mốc (có xhigh)', '5 stops (incl. xhigh)')],
+                        ['4-step', tr(lang, '4 mốc', '4 stops')],
+                        ['2-step', tr(lang, 'Bật/Tắt', '2 stops')],
+                        ['none', tr(lang, 'Không thinking', 'No thinking')],
+                      ].map(([v, l]) => {
+                        const o = el('option', { value: v }, l);
+                        if ((meta.thinkingPreset || 'auto') === v) o.setAttribute('selected', '');
+                        return o;
+                      }));
+                      presetSel.value = meta.thinkingPreset || 'auto';
+                      const styleSel = el('select', {
+                        'data-agy-lite-prov-think-style': m,
+                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
+                        onchange: (ev) => { setMeta({ thinkingStyle: ev?.target?.value || 'auto' }); },
+                      }, [
+                        ['auto', tr(lang, 'Tự động', 'Auto')],
+                        ['qwen', 'Qwen / vLLM'],
+                        ['openai', 'OpenAI'],
+                        ['anthropic', 'Anthropic'],
+                        ['gemini', 'Gemini'],
+                      ].map(([v, l]) => {
+                        const o = el('option', { value: v }, l);
+                        if ((meta.thinkingStyle || 'auto') === v) o.setAttribute('selected', '');
+                        return o;
+                      }));
+                      styleSel.value = meta.thinkingStyle || 'auto';
+                      return el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
+                        el('span', { class: 'flex items-center gap-1.5 min-w-0 flex-1' },
+                          brandIcon(bId, { size: 15 }),
+                          el('span', { class: 'truncate text-foreground font-medium' }, m)),
+                        el('div', { class: 'flex items-center gap-1.5 shrink-0' }, ctxInp, presetSel, styleSel));
+                    }))
+                : null;
+          }
+          const metaWrap = el('div', { class: 'contents' }, renderModelMeta(selectedModels));
+          const modelChips = f.fetchedModels.slice(0, 40).map((m) => [m, el('button', {
+            type: 'button',
+            class: modelChipClass(selectedModels.has(m)),
+            onclick: () => toggleModelChip(m),
+          }, m)]);
 
           const formCard = el('div', {
             class: 'agy-card bg-transparent rounded-xl border border-border p-4 flex flex-col gap-3',
@@ -799,82 +883,11 @@ export function createPanelFeature() {
                   },
                 }, tr(lang, 'Tải model', 'Fetch models'))),
               modelsInput,
-              f.fetchedModels.length
+              modelChips.length
                 ? el('div', { class: 'flex flex-wrap gap-1 max-h-28 overflow-y-auto pt-1', 'data-native-scrollbar': '' },
-                    f.fetchedModels.slice(0, 40).map((m) => el('button', {
-                      type: 'button',
-                      class: `px-2 py-0.5 rounded-full text-sm border transition-colors cursor-pointer ${selectedModels.has(m) ? 'bg-primary text-primary-foreground border-primary' : 'bg-secondary text-secondary-foreground border-border hover:text-foreground'}`,
-                      onclick: () => toggleModelChip(m),
-                    }, m)))
+                    modelChips.map(([, chip]) => chip))
                 : null,
-              selectedModels.size > 0
-                ? el('div', { class: 'flex flex-col gap-1.5 pt-2 border-t border-border mt-1', 'data-agy-lite-prov-model-meta': true },
-                    el('div', { class: 'flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground px-0.5' },
-                      el('span', { class: 'flex-1' }, tr(lang, 'Tùy chỉnh từng model', 'Per-model overrides')),
-                      el('div', { class: 'flex items-center gap-1.5 shrink-0' },
-                        el('span', { class: 'w-20 text-right' }, 'Context'),
-                        el('span', { class: 'w-[76px] text-center' }, 'Thinking'),
-                        el('span', { class: 'w-[90px] text-center' }, tr(lang, 'Kiểu gửi', 'Protocol')))),
-                    ...[...selectedModels].slice(0, 12).map((m) => {
-                      const meta = f.modelMeta?.[m] || {};
-                      const bId = resolveBrand(m, f.name, f.protocol, meta.brand || f.brand || '');
-                      const autoCtx = formatContextWindow(f.contextWindow || inferContextWindow(m)) || '128K';
-                      const curCtxVal = meta.contextWindow ? formatContextWindow(meta.contextWindow) : '';
-                      const setMeta = (patch) => {
-                        f.modelMeta = { ...(f.modelMeta || {}), [m]: { ...(f.modelMeta?.[m] || {}), ...patch } };
-                      };
-                      const ctxInp = el('input', {
-                        type: 'text',
-                        value: curCtxVal,
-                        placeholder: autoCtx,
-                        title: tr(lang, 'Context window (VD: 128K, 256K, 1M)', 'Context window (e.g. 128K, 256K, 1M)'),
-                        'data-agy-lite-prov-ctx': m,
-                        class: 'h-7 w-20 px-2 rounded-lg bg-muted border border-border text-xs text-foreground text-right tabular-nums outline-none',
-                        oninput: (ev) => {
-                          const raw = String(ev?.target?.value ?? '');
-                          const parsed = parseContextWindowInput(raw);
-                          setMeta({ contextWindow: parsed || undefined });
-                        },
-                      });
-                      const presetSel = el('select', {
-                        'data-agy-lite-prov-think-preset': m,
-                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
-                        onchange: (ev) => { setMeta({ thinkingPreset: ev?.target?.value || 'auto' }); },
-                      }, [
-                        ['auto', tr(lang, 'Tự động', 'Auto')],
-                        ['5-step', tr(lang, '5 mốc (có xhigh)', '5 stops (incl. xhigh)')],
-                        ['4-step', tr(lang, '4 mốc', '4 stops')],
-                        ['2-step', tr(lang, 'Bật/Tắt', '2 stops')],
-                        ['none', tr(lang, 'Không thinking', 'No thinking')],
-                      ].map(([v, l]) => {
-                        const o = el('option', { value: v }, l);
-                        if ((meta.thinkingPreset || 'auto') === v) o.setAttribute('selected', '');
-                        return o;
-                      }));
-                      presetSel.value = meta.thinkingPreset || 'auto';
-                      const styleSel = el('select', {
-                        'data-agy-lite-prov-think-style': m,
-                        class: 'h-7 px-1.5 rounded-lg bg-muted border border-border text-xs text-foreground outline-none',
-                        onchange: (ev) => { setMeta({ thinkingStyle: ev?.target?.value || 'auto' }); },
-                      }, [
-                        ['auto', tr(lang, 'Tự động', 'Auto')],
-                        ['qwen', 'Qwen / vLLM'],
-                        ['openai', 'OpenAI'],
-                        ['anthropic', 'Anthropic'],
-                        ['gemini', 'Gemini'],
-                      ].map(([v, l]) => {
-                        const o = el('option', { value: v }, l);
-                        if ((meta.thinkingStyle || 'auto') === v) o.setAttribute('selected', '');
-                        return o;
-                      }));
-                      styleSel.value = meta.thinkingStyle || 'auto';
-                      return el('div', { class: 'flex items-center justify-between gap-2 text-xs' },
-                        el('span', { class: 'flex items-center gap-1.5 min-w-0 flex-1' },
-                          brandIcon(bId, { size: 15 }),
-                          el('span', { class: 'truncate text-foreground font-medium' }, m)),
-                        el('div', { class: 'flex items-center gap-1.5 shrink-0' }, ctxInp, presetSel, styleSel));
-                    }))
-                : null),
+              metaWrap),
             f.msg ? el('div', {
               class: 'text-sm',
               'data-agy-lite-prov-msg': true,

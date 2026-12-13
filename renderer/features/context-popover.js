@@ -1,3 +1,4 @@
+import { getLang, tr } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
 import { listSubagents } from '../core/subagents.js';
 import { currentConversationId } from '../core/conversation.js';
@@ -99,12 +100,12 @@ function fallbackContextUsage(state) {
   };
 }
 
-function renderContextSection(cw) {
+function renderContextSection(cw, lang) {
   const box = node('div', 'flex flex-col gap-2 px-1 py-0.5 text-sm');
-  box.append(node('div', 'font-medium text-muted-foreground', 'Cửa sổ ngữ cảnh'));
+  box.append(node('div', 'font-medium text-muted-foreground', tr(lang, 'Cửa sổ ngữ cảnh', 'Context window')));
   const head = node('div', 'flex items-center justify-between gap-2 text-foreground tabular-nums');
   head.append(
-    node('span', '', `${cw.percent}% đã dùng`),
+    node('span', '', tr(lang, `${cw.percent}% đã dùng`, `${cw.percent}% used`)),
     node('span', 'text-muted-foreground', `${fmtCtxTokens(cw.usedTokens)} / ${fmtCtxTokens(cw.maxTokens)} token`),
   );
   box.append(head);
@@ -128,28 +129,28 @@ function renderContextSection(cw) {
   const list = node('div', 'flex flex-col gap-1');
   if (cw.instructionTokens != null && cw.conversationTokens != null) {
     list.append(
-      legendRow('bg-foreground/70', 'Hướng dẫn và công cụ', fmtCtxTokens(cw.instructionTokens)),
-      legendRow('bg-foreground/40', 'Hội thoại', fmtCtxTokens(cw.conversationTokens)),
-      legendRow('border border-foreground/30 bg-muted', 'Còn trống', fmtCtxTokens(cw.freeTokens)),
+      legendRow('bg-foreground/70', tr(lang, 'Hướng dẫn và công cụ', 'Instructions and tools'), fmtCtxTokens(cw.instructionTokens)),
+      legendRow('bg-foreground/40', tr(lang, 'Hội thoại', 'Conversation'), fmtCtxTokens(cw.conversationTokens)),
+      legendRow('border border-foreground/30 bg-muted', tr(lang, 'Còn trống', 'Free'), fmtCtxTokens(cw.freeTokens)),
     );
   } else {
     list.append(
-      legendRow('bg-foreground/60', 'Đã dùng', fmtCtxTokens(cw.usedTokens)),
-      legendRow('border border-foreground/30 bg-muted', 'Còn trống', fmtCtxTokens(cw.freeTokens)),
+      legendRow('bg-foreground/60', tr(lang, 'Đã dùng', 'Used'), fmtCtxTokens(cw.usedTokens)),
+      legendRow('border border-foreground/30 bg-muted', tr(lang, 'Còn trống', 'Free'), fmtCtxTokens(cw.freeTokens)),
     );
   }
   box.append(list);
 
   if (cw.compactedSinceLastCall) {
-    box.append(node('div', 'text-xs text-muted-foreground', 'Đã nén ngữ cảnh sau phản hồi gần nhất; số liệu sẽ cập nhật sau lượt tiếp theo.'));
+    box.append(node('div', 'text-xs text-muted-foreground', tr(lang, 'Đã nén ngữ cảnh sau phản hồi gần nhất; số liệu sẽ cập nhật sau lượt tiếp theo.', 'Context was compacted after the last response; figures will update after the next turn.')));
   }
   return box;
 }
 
-export function subagentSubtitle(st) {
+export function subagentSubtitle(st, lang = 'vi') {
   const pct = st?.context?.usedPercent;
   const ctxText = Number.isFinite(pct) ? `${Math.round(pct)}%` : '–';
-  let s = `context ${ctxText} · tổng ${formatTokens(st?.tokens?.total)}`;
+  let s = `context ${ctxText} · ${tr(lang, 'tổng', 'total')} ${formatTokens(st?.tokens?.total)}`;
   const tps = Number.isFinite(st?.avgTps) && st.avgTps > 0
     ? st.avgTps
     : (Number.isFinite(st?.latestTps) && st.latestTps > 0 ? st.latestTps : null);
@@ -158,12 +159,12 @@ export function subagentSubtitle(st) {
   return s;
 }
 
-export function externalSubagentSubtitle(s) {
+export function externalSubagentSubtitle(s, lang = 'vi') {
   const cw = Number(s?.contextWindow) || 0;
   const lastIn = Number(s?.lastInputTokens) || 0;
   const ctxText = cw > 0 && lastIn > 0 ? `${Math.min(100, Math.round(lastIn / cw * 100))}%` : '–';
   const total = s?.usage?.total ?? 0;
-  let out = `context ${ctxText} · tổng ${formatTokens(total)}`;
+  let out = `context ${ctxText} · ${tr(lang, 'tổng', 'total')} ${formatTokens(total)}`;
   const cached = Number(s?.usage?.cacheRead) || 0;
   const inp = Number(s?.usage?.input) || 0;
   if (cached > 0 && inp > 0) out += ` · cache ${Math.min(100, Math.round((cached / inp) * 100))}%`;
@@ -171,7 +172,7 @@ export function externalSubagentSubtitle(s) {
     ? s.avgTps
     : (Number.isFinite(s?.latestTps) && s.latestTps > 0 ? s.latestTps : null);
   if (tps != null) out += ` · ${tps} tok/s`;
-  if (s?.status === 'running') out += ' · đang chạy';
+  if (s?.status === 'running') out += tr(lang, ' · đang chạy', ' · running');
   return out;
 }
 
@@ -222,6 +223,7 @@ export const contextPopoverFeature = {
   id: 'context-popover',
   settingKey: 'composerBar',
   extraSettingKeys: ['tokenStats', 'subagentInfo'],
+  liveSettingKeys: ['language'],
   requires: [],
   mount(ctx) {
     let pop = null;
@@ -232,6 +234,13 @@ export const contextPopoverFeature = {
     let expandedExternal = false;
     let loadedData = null;
     const handledClicks = new WeakSet();
+    let lang = getLang(ctx.settings);
+    ctx.onSettings?.((next) => {
+      lang = getLang(next);
+      if (loadedData) renderLoaded();
+    });
+    const tx = (vi, en) => tr(lang, vi, en);
+    const errorText = (err) => `${tx('Lỗi', 'Error')}: ${err?.message ?? err}`;
     const withTokenStats = Boolean(ctx.settings?.tokenStats);
     const withSubagents = Boolean(ctx.settings?.subagentInfo);
 
@@ -306,7 +315,7 @@ export const contextPopoverFeature = {
       if (total <= RECENT_SUBAGENTS) {
         nodes.push(heading(title));
         if (!total && emptyText) nodes.push(note(emptyText));
-        if (error) nodes.push(note(`Lỗi: ${error?.message ?? error}`));
+        if (error) nodes.push(note(errorText(error)));
         for (const item of items) nodes.push(renderItem(item));
         return nodes;
       }
@@ -317,14 +326,14 @@ export const contextPopoverFeature = {
         node('span', 'text-xs font-normal text-muted-foreground tabular-nums', expanded ? String(total) : `${RECENT_SUBAGENTS}/${total}`),
       );
       nodes.push(h);
-      if (error) nodes.push(note(`Lỗi: ${error?.message ?? error}`));
+      if (error) nodes.push(note(errorText(error)));
 
       if (!expanded) {
         for (const item of items.slice(0, RECENT_SUBAGENTS)) nodes.push(renderItem(item));
         const rest = total - RECENT_SUBAGENTS;
         const label = toggleKind === 'subagents'
-          ? `Xem thêm ${rest} subagent (tổng ${total}) ▾`
-          : `Xem thêm ${rest} subagent ngoài (tổng ${total}) ▾`;
+          ? tx(`Xem thêm ${rest} subagent (tổng ${total}) ▾`, `Show ${rest} more (${total} total) ▾`)
+          : tx(`Xem thêm ${rest} subagent ngoài (tổng ${total}) ▾`, `Show ${rest} more external subagents (${total} total) ▾`);
         nodes.push(makeToggleButton(toggleKind, label));
       } else {
         const box = node('div', 'flex flex-col gap-0.5 rounded-md border border-border/60 bg-muted/20 p-1 mt-0.5');
@@ -336,7 +345,7 @@ export const contextPopoverFeature = {
         }
         for (const item of items) box.append(renderItem(item));
         nodes.push(box);
-        nodes.push(makeToggleButton(toggleKind, 'Thu gọn (hiện 3 gần nhất) ▴'));
+        nodes.push(makeToggleButton(toggleKind, tx('Thu gọn (hiện 3 gần nhất) ▴', 'Collapse (show latest 3) ▴')));
       }
       return nodes;
     }
@@ -345,28 +354,28 @@ export const contextPopoverFeature = {
       if (!pop || !loadedData) return;
       const { cw, state, stateErr, subs, stats, subsErr, state2, extSessions } = loadedData;
       const out = [];
-      if (cw) out.push(renderContextSection(cw));
+      if (cw) out.push(renderContextSection(cw, lang));
 
       const extra = [];
       if (withTokenStats && stateErr) {
-        extra.push(heading('Token của hội thoại này'), note(`Lỗi: ${stateErr?.message ?? stateErr}`));
+        extra.push(heading(tx('Token của hội thoại này', 'Conversation tokens')), note(errorText(stateErr)));
       } else if (withTokenStats) {
         const t = state?.totals ?? {};
         const hitPct = calcCacheHitRate(t.input, t.cacheRead);
         const cacheVal = hitPct !== null ? `${formatTokens(t.cacheRead)} (${hitPct}% hit)` : formatTokens(t.cacheRead);
         extra.push(
-          heading('Token của hội thoại này'),
-          row('Đầu vào', formatTokens(t.input)),
-          row('Đầu ra', formatTokens(t.output)),
+          heading(tx('Token của hội thoại này', 'Conversation tokens')),
+          row(tx('Đầu vào', 'Input'), formatTokens(t.input)),
+          row(tx('Đầu ra', 'Output'), formatTokens(t.output)),
           row('Cache', cacheVal),
-          row('Tổng', formatTokens(t.total)),
+          row(tx('Tổng', 'Total'), formatTokens(t.total)),
         );
       }
       if (subs) {
         extra.push(...renderCollapsibleSection({
           title: 'Subagent',
           items: subs,
-          emptyText: 'Không có subagent.',
+          emptyText: tx('Không có subagent.', 'No subagents.'),
           error: subsErr,
           toggleKind: 'subagents',
           expanded: expandedNative,
@@ -375,14 +384,14 @@ export const contextPopoverFeature = {
             const item = node('div', 'flex flex-col px-1 py-0.5');
             item.append(
               node('span', 'text-sm', `${st?.shortModel || '?'} · ${subagentDisplayName(state2, s.id, s.ordinal)}`),
-              node('span', 'text-sm text-muted-foreground', subagentSubtitle(st)),
+              node('span', 'text-sm text-muted-foreground', subagentSubtitle(st, lang)),
             );
             return item;
           },
         }));
         if (extSessions.length) {
           extra.push(divider(), ...renderCollapsibleSection({
-            title: 'Subagent ngoài (API)',
+            title: tx('Subagent ngoài (API)', 'External subagents (API)'),
             items: extSessions,
             emptyText: '',
             error: null,
@@ -393,7 +402,7 @@ export const contextPopoverFeature = {
               const title = `${es.model || '?'} · ${es.role || es.providerName || 'External'}`;
               item.append(
                 node('span', 'text-sm truncate', title),
-                node('span', 'text-sm text-muted-foreground', externalSubagentSubtitle(es)),
+                node('span', 'text-sm text-muted-foreground', externalSubagentSubtitle(es, lang)),
               );
               return item;
             },
@@ -402,7 +411,7 @@ export const contextPopoverFeature = {
       }
       if (out.length && extra.length) out.push(divider());
       out.push(...extra);
-      if (!out.length) out.push(note('Chưa có dữ liệu ngữ cảnh.'));
+      if (!out.length) out.push(note(tx('Chưa có dữ liệu ngữ cảnh.', 'No context data available.')));
       fill(out);
     }
 
@@ -410,16 +419,16 @@ export const contextPopoverFeature = {
       const my = ++seq;
       const nativeCw = readNativeContextUsage(document);
       if (!withTokenStats && !withSubagents && nativeCw) {
-        fill([renderContextSection(nativeCw)]);
+        fill([renderContextSection(nativeCw, lang)]);
         return;
       }
       const initial = nativeCw
-        ? [renderContextSection(nativeCw), divider(), note('Đang tải…')]
-        : [heading('Token của hội thoại này'), note('Đang tải…')];
+        ? [renderContextSection(nativeCw, lang), divider(), note(tx('Đang tải…', 'Loading…'))]
+        : [heading(tx('Token của hội thoại này', 'Conversation tokens')), note(tx('Đang tải…', 'Loading…'))];
       fill(initial);
       try {
         const id = currentConversationId(globalThis.location?.pathname);
-        if (!id) throw new Error('Không có hội thoại đang mở');
+        if (!id) throw new Error(tx('Không có hội thoại đang mở', 'No conversation is open'));
         let state = null;
         let stateErr = null;
         if (withTokenStats || !nativeCw) {
@@ -472,8 +481,8 @@ export const contextPopoverFeature = {
         renderLoaded();
       } catch (e) {
         if (my !== seq) return;
-        if (nativeCw) fill([renderContextSection(nativeCw), divider(), note(`Lỗi: ${e?.message ?? e}`)]);
-        else fill([heading('Token của hội thoại này'), note(`Lỗi: ${e?.message ?? e}`)]);
+        if (nativeCw) fill([renderContextSection(nativeCw, lang), divider(), note(errorText(e))]);
+        else fill([heading(tx('Token của hội thoại này', 'Conversation tokens')), note(errorText(e))]);
       }
     }
 

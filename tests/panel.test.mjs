@@ -689,12 +689,26 @@ test('providers page: lists providers, applies preset, tests, saves, and deletes
   try {
     env.settingsBtn.previousSibling.click();
     const panel = find(env.body, '[data-agy-lite-panel]');
-    navBy(panel, 'providers').click();
+    const search = find(panel, '[data-agy-lite-search]');
+    search.value = 'model API mac dinh';
+    search.listeners.input[0]({ target: search });
+    const setting = find(panel, '[data-agy-lite-setting="externalDefaultModel"]');
+    assert.ok(setting, 'model shortcut is present in search results');
+    const choose = walk(setting.parentNode).find((n) => n.tag === 'button' && n.textContent === 'Chọn…');
+    assert.ok(choose);
+    choose.click();
+    assert.equal(search.value, '');
+    assert.equal(navBy(panel, 'providers').attrs['aria-current'], 'page');
     await tick(); await tick();
     find(panel, '[data-agy-lite-provider-add]').click();
     find(panel, '[data-agy-lite-preset="openrouter"]').click();
     assert.equal(find(panel, '[data-agy-lite-prov-name]').attrs.value, 'OpenRouter');
     assert.equal(find(panel, '[data-agy-lite-prov-url]').attrs.value, 'https://openrouter.ai/api/v1');
+    const modelsBox = find(panel, '[data-agy-lite-prov-models]');
+    modelsBox.value = Array.from({ length: 13 }, (_, i) => `manual-model-${i + 1}`).join('\n');
+    modelsBox.listeners.input[0]({ target: modelsBox });
+    assert.equal(find(panel, '[data-agy-lite-prov-models]'), modelsBox, 'typing does not replace the focused input');
+    assert.ok(find(panel, '[data-agy-lite-prov-ctx="manual-model-13"]'), 'all typed models can be configured');
     const tierSel = find(panel, '[data-agy-lite-prov-service-tier]');
     const hdrArea = find(panel, '[data-agy-lite-prov-headers]');
     assert.ok(tierSel);

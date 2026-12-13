@@ -21,7 +21,7 @@ const CSS = `
   padding: 8px 6px 6px;
   margin-top: 6px;
   border-top: 1px solid var(--border, rgba(128,128,128,0.16));
-  font-family: var(--agy-lite-font-family, inherit);
+  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
 }
 [${SIDEBAR_ATTR}][hidden] { display: none; }
 [${SIDEBAR_ATTR}] .agy-es-hdr {
@@ -125,8 +125,11 @@ const CSS = `
   border: 1px solid var(--border, rgba(128,128,128,0.25));
   background: transparent;
   color: var(--muted-foreground, #8a8f98);
-  border-radius: 5px;
-  padding: 1px 5px;
+  border-radius: 8px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 5px;
+  font: inherit;
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
@@ -162,7 +165,7 @@ const CSS = `
   right: 16px;
   width: 420px;
   box-sizing: border-box;
-  font-family: var(--font-sans, var(--agy-lite-font-family, inherit));
+  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
   max-width: calc(100vw - 32px);
   max-height: min(76vh, 640px);
   z-index: 4600;
@@ -190,13 +193,18 @@ const CSS = `
   min-height: 0;
 }
 [${DRAWER_ATTR}] .agy-es-dtitle {
-  font-size: 14.5px; font-weight: 600; line-height: 1.35;
+  font-size: 14px; font-weight: 600; line-height: 1.35;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 [${DRAWER_ATTR}] .agy-es-dhdr { align-items: flex-start; }
 [${DRAWER_ATTR}] .agy-es-dhdr > .agy-es-dot { margin-top: 6px; }
-[${DRAWER_ATTR}] .agy-es-stop { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; }
-[${DRAWER_ATTR}] [data-agy-lite-ext-close] { width: 28px; padding: 0; }
+[${DRAWER_ATTR}] .agy-es-stop { height: 28px; padding: 0 10px; border-radius: 8px; font-size: 12px; }
+[${DRAWER_ATTR}] .agy-es-close {
+  display: inline-grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--muted-foreground, #8a8f98); cursor: pointer;
+}
+[${DRAWER_ATTR}] .agy-es-close:hover { color: var(--foreground, inherit); background: var(--secondary, rgba(128,128,128,0.12)); }
 [${DRAWER_ATTR}] .agy-es-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 [${DRAWER_ATTR}] .agy-es-pill { padding: 2px 6px; border-radius: 6px; background: var(--secondary, rgba(128,128,128,0.08)); overflow-wrap: anywhere; }
 [${DRAWER_ATTR}] .agy-es-status[data-status="running"],
@@ -410,11 +418,12 @@ export const externalSubagentsSidebarFeature = {
       }
       actions.push(el('button', {
         type: 'button',
-        class: 'agy-es-stop',
+        class: 'agy-es-close',
         'aria-label': tr(lang, 'Đóng', 'Close'),
         'data-agy-lite-ext-close': 'true',
         onclick: () => { closeDrawer(); render(); },
-      }, '✕'));
+      }, svgEl('svg', { width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'aria-hidden': 'true' },
+        svgEl('path', { d: 'M6 6l12 12M18 6 6 18' }))));
 
       const steps = Array.isArray(s.steps) ? s.steps : [];
       const stepCount = Array.isArray(s.steps) ? steps.length : (Number(s.stepsCount) || 0);

@@ -433,3 +433,18 @@ test('externalSubagentSubtitle displays cache hit percentage when cacheRead > 0 
   });
   assert.doesNotMatch(withoutCache, /cache/);
 });
+
+test('English context popover localizes loading and token totals', async () => {
+  const t = setup({ settings: { tokenStats: true, language: 'en' }, rpc: okRpc });
+  try {
+    t.fire('click', { target: t.inner });
+    assert.match(t.pop().textContent, /Loading…/);
+    await t.flush();
+    const txt = t.pop().textContent;
+    assert.match(txt, /Conversation tokens/);
+    assert.match(txt, /Input1\.5K/);
+    assert.match(txt, /Output200/);
+    assert.match(txt, /Total4\.0K/);
+    assert.doesNotMatch(txt, /Đầu vào|Tổng|Cửa sổ ngữ cảnh/);
+  } finally { t.un(); }
+});

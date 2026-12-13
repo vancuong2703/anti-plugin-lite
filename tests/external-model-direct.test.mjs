@@ -243,11 +243,16 @@ test('Antigravity 2.39 permanent empty 0x0 Typeahead listbox does NOT block Dire
 test('Direct inline thread queues follow-up prompt while running instead of failing with session-busy', async () => {
   const env = setup();
   await withDoc(env, async () => {
+    const previousLocation = globalThis.location;
+    globalThis.location = { pathname: '/c/alpha' };
     const rpcCalls = [];
     let pollCount = 0;
     const un = externalModelFeature.mount({
-      settings: { enabled: true, externalModels: true, externalMode: 'direct', externalDefaultModel: 'p1::qwen4' },
-      caps: { store: null },
+      settings: { enabled: true, externalModels: true, externalMode: 'direct', externalDefaultModel: 'p1::qwen4', externalThinkingLevel: 'xhigh' },
+      caps: { store: { getState: () => ({ trajectorySummaries: { summaries: {
+        alpha: { workspaces: [{ workspaceFolderAbsoluteUri: 'file:///C:/alpha' }] },
+        beta: { workspaces: [{ workspaceFolderAbsoluteUri: 'file:///C:/beta' }] },
+      } } }) } },
       ticker: { subscribe: () => () => {} },
       rpc: async (method, params) => {
         rpcCalls.push([method, params]);
@@ -299,12 +304,24 @@ test('Direct inline thread queues follow-up prompt while running instead of fail
     assert.ok(thread.textContent.includes('second'));
     assert.equal(/đang chạy\./.test(thread.textContent), false);
 
-    // Wait for 600ms poll cycle to finish turn 1 and dispatch queued turn 2
-    await new Promise((r) => setTimeout(r, 700));
-    assert.ok(pollCount >= 1);
-    assert.ok(rpcCalls.some(([m, p]) => m === 'external.run' && p.prompt === 'second'));
-    assert.ok(thread.textContent.includes('Reply 2'));
-    un();
+    try {
+      // Background work should not acquire the foreground conversation's scope.
+      globalThis.location = { pathname: '/c/beta' };
+      await new Promise((r) => setTimeout(r, 700));
+      assert.ok(pollCount >= 1);
+      const runs = rpcCalls.filter(([method]) => method === 'external.run').map(([, params]) => params);
+      assert.equal(runs.length, 2);
+      assert.deepEqual(runs.map(({ conversationId, cwd, thinkingLevel }) => ({ conversationId, cwd, thinkingLevel })), [
+        { conversationId: 'alpha', cwd: 'C:\\alpha', thinkingLevel: 'xhigh' },
+        { conversationId: 'alpha', cwd: 'C:\\alpha', thinkingLevel: 'xhigh' },
+      ]);
+      assert.equal(runs[1].sessionId, 'ext_busy');
+      assert.equal(runs[1].prompt, 'second');
+      assert.doesNotMatch(thread.textContent, /Reply 2/);
+    } finally {
+      globalThis.location = previousLocation;
+      un();
+    }
   });
 });
 

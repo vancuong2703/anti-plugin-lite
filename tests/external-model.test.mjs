@@ -324,9 +324,25 @@ test('externalModelFeature injects external models into native Composer & Orches
     assert.equal(curSettings.externalDefaultModel, 'p1::qwen4');
     assert.equal(curSettings.externalThinkingLevel, 'high');
 
+    // A Settings dropdown is not a model menu and must not change Direct mode.
+    const language = doc.createElement('div');
+    language.setAttribute('role', 'listbox');
+    language.setAttribute('data-agy-lite-select-popup', 'language');
+    const english = doc.createElement('div');
+    english.setAttribute('role', 'option');
+    english.textContent = 'English';
+    language.append(english);
+    doc.body.append(language);
+    doc.fire('click', { target: english });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(curSettings.externalMode, 'direct');
+
     // Click submenu leaf item (e.g. "Medium" inside Gemini Hydrogen tier submenu) -> switches back to native & removes external face!
     const subMenu = doc.createElement('div');
     subMenu.setAttribute('role', 'menu');
+    subMenu.setAttribute('id', 'native-model-tier-menu');
+    m1.setAttribute('aria-haspopup', 'menu');
+    m1.setAttribute('aria-controls', 'native-model-tier-menu');
     const tierLeaf = doc.createElement('div');
     tierLeaf.setAttribute('role', 'menuitem');
     tierLeaf.textContent = 'Medium';
