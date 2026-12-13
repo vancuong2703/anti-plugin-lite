@@ -32,10 +32,10 @@ export const TOOLS = [
     inputSchema:argSchema({ pr:prField, jobId:{type:'string'}, headSha:{type:'string'} }) },
 ];
 
-export async function github(args) {
+export async function github(args, { timeoutMs = 20_000 } = {}) {
   try {
     const { stdout } = await execFileAsync('gh', ['api', '--hostname', 'github.com', ...args], {
-      windowsHide:true, timeout:20_000, maxBuffer:2 * 1024 * 1024,
+      windowsHide:true, timeout:Math.max(1, Math.min(20_000, Math.floor(timeoutMs))), maxBuffer:2 * 1024 * 1024,
       env:{...process.env, GH_PROMPT_DISABLED:'1', GH_NO_UPDATE_NOTIFIER:'1', NO_COLOR:'1'},
     });
     return JSON.parse(stdout);
@@ -71,8 +71,15 @@ export function parseResult(comment, job, actors) {
   return { status:x.status, summary:x.summary, actions };
 }
 
+export class DotGitSubmitUnknownError extends Error {
+  constructor(job, cause) {
+    super('The request may already be posted. Check the job result instead of submitting again.', { cause });
+    this.job = job;
+  }
+}
+
 export function createBridge({ api = github, repository = process.env.AGY_DOT_REVIEW_REPO || REPO, allowedPr = Number(process.env.AGY_DOT_REVIEW_PR),
-  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false } = {}) {
+  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false, onSubmitting } = {}) {
   if (repository !== REPO && repository !== MAILBOX) throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
   if (mailboxReviews && (repository !== MAILBOX || allowedPr !== 1 || resultActor !== OWNER)) throw Error('Dot Git reviews require the approved mailbox PR #1.');
   if (!prValid(allowedPr) || !loginValid(resultActor)) throw Error('Configure AGY_DOT_REVIEW_PR with the permitted draft PR number and verify AGY_DOT_RESULT_ACTOR.');
@@ -103,9 +110,11 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
   async function checkedReviewSource(sourcePr, sourceHeadSha) {
     const p = await api(['/repos/' + REPO + '/pulls/' + sourcePr]);
     if (p?.number !== sourcePr || p.state !== 'open' || p.user?.login !== OWNER || p.user?.id !== OWNER_ID ||
-        p.head?.repo?.full_name !== REPO || p.base?.repo?.full_name !== REPO || p.head?.sha !== sourceHeadSha) {
+        p.head?.repo?.full_name !== REPO || p.base?.repo?.full_name !== REPO || !shaValid(p.head.sha) ||
+        (sourceHeadSha !== undefined && p.head.sha !== sourceHeadSha)) {
       throw Error('Source must be an open PR from the configured owner in Agy Lite with the exact current head SHA and no forks.');
     }
+    return p.head.sha;
   }
 
   return async function call(name, a) {
@@ -117,8 +126,9 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     if (name === 'dot_submit') {
       const review = mailboxReviews && (a?.mode === 'ui' || a?.mode === 'tests');
       if (review) {
-        if (!exact(a,['pr','mode','sourcePr','sourceHeadSha']) || !prValid(a.sourcePr) || !shaValid(a.sourceHeadSha)) {
-          throw Error('Supply the Agy Lite source PR number and exact 40-character head SHA.');
+        const withSha = exact(a,['pr','mode','sourcePr','sourceHeadSha']);
+        if ((!withSha && !exact(a,['pr','mode','sourcePr'])) || !prValid(a.sourcePr) || (withSha && !shaValid(a.sourceHeadSha))) {
+          throw Error('Supply the Agy Lite source PR number and optional exact 40-character head SHA.');
         }
       } else {
         if (!exact(a,['pr','mode']) || !MODES.includes(a.mode)) throw Error('Use pr and an allowed mode.');
@@ -126,21 +136,26 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
       }
       const p = await checkedPr(a.pr);
       await checkedLogin();
-      if (review) await checkedReviewSource(a.sourcePr, a.sourceHeadSha);
+      const sourceHeadSha = review ? await checkedReviewSource(a.sourcePr, a.sourceHeadSha) : undefined;
       const jobId = makeId();
       if (!idValid(jobId)) throw Error('Invalid generated job ID.');
       const request = { job_id:jobId, head_sha:p.head.sha, mode:a.mode };
       if (review) {
         request.source_pr = a.sourcePr;
-        request.source_head_sha = a.sourceHeadSha;
+        request.source_head_sha = sourceHeadSha;
       }
       const body = encodeComment(review ? REVIEW_REQ : REQ, request);
-      const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+body]);
-      if (!Number.isSafeInteger(posted?.id) || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
-      return {
-        status:'submitted', pr:a.pr, jobId, headSha:p.head.sha, commentId:posted.id,
-        ...(review ? { sourcePr:a.sourcePr, sourceHeadSha:a.sourceHeadSha } : {}),
-      };
+      const job = { pr:a.pr, jobId, headSha:p.head.sha, ...(review ? { sourcePr:a.sourcePr, sourceHeadSha } : {}) };
+      // Persist the correlation IDs before the only POST; a lost response is recoverable.
+      if (onSubmitting) await onSubmitting(job);
+      try {
+        const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+body]);
+        if (!Number.isSafeInteger(posted?.id) || posted.id <= 0 || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
+        return { status:'submitted', ...job, commentId:posted.id };
+      } catch (error) {
+        if (onSubmitting) throw new DotGitSubmitUnknownError(job, error);
+        throw error;
+      }
     }
     if (name !== 'dot_result' || !exact(a,['pr','jobId','headSha']) || !idValid(a.jobId) || !shaValid(a.headSha)) {
       throw Error('Use dot_result with pr, the returned jobId, and headSha.');

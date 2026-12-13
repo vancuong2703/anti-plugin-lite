@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { createDotGitHandler } from '../scripts/dot-git-mcp.mjs';
+import { createDotGitHandler, getDotGitStatus } from '../scripts/dot-git-mcp.mjs';
 import { encodeComment, MAILBOX, OWNER, REPO } from '../scripts/dot-review-mcp.mjs';
+import { createDotGitJobsStore } from '../lib/dot-git-jobs.mjs';
 
 const HEAD = 'a'.repeat(40);
 const SOURCE_HEAD = 'b'.repeat(40);
@@ -24,20 +25,40 @@ const source = {
 const call = (handler, name, args = {}) => handler({ id:1, method:'tools/call', params:{ name, arguments:args } }).then(r => r.result);
 const requestBody = args => args.find(a => a.startsWith('body='))?.slice(5);
 
-function fixture({ settings = { enabled:true, dotGitEnabled:true }, sourcePr = source, mailboxPr = mailbox, comments = [], extra } = {}) {
+function fixture({ settings = { enabled:true, dotGitEnabled:true }, sourcePr = source, mailboxPr = mailbox, comments = [],
+  extra, delayUntil, apiPost, jobsStore } = {}) {
   const calls = [];
-  const api = async args => {
+  const polls = [];
+  let elapsed = 0;
+  const api = async (args, options) => {
     calls.push(args);
-    extra?.(args);
+    extra?.(args, options, elapsed);
     if (args[0] === '/user') return owner;
     if (args[0] === '/repos/' + MAILBOX + '/pulls/1') return mailboxPr;
     if (args[0] === '/repos/' + REPO + '/pulls/7') return sourcePr;
-    if (args[0] === '--method') return { id:19, user:owner };
-    if (args[0].includes('/issues/1/comments?')) return comments;
+    if (args[0] === '--method') return apiPost ? apiPost(args) : { id:19, user:owner };
+    if (args[0].includes('/issues/1/comments?')) {
+      polls.push(elapsed);
+      return typeof comments === 'function' ? comments(polls.length) : comments;
+    }
     throw Error('Unexpected call');
   };
-  return { settings, calls, handler:createDotGitHandler({ settingsStore:{ get:()=>settings }, api, makeId:()=>JOB }) };
+  return {
+    settings, calls, polls, time:()=>elapsed, api,
+    handler:createDotGitHandler({ settingsStore:{ get:()=>settings }, api, jobsStore, makeId:()=>JOB, clock:()=>elapsed,
+      timestamp:()=>1_000_000 + elapsed, delay:ms=>{ elapsed += ms; delayUntil?.(elapsed); } }),
+  };
 }
+
+function storeFixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-dotgit-jobs-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  return { dir, jobsStore:createDotGitJobsStore(dir) };
+}
+
+const reply = ({ status='done', summary='Reviewed', actions=[{type:'show_summary'}] } = {}) => ({
+  id:23,user:owner,body:encodeComment('agy-dot-result/v1',{job_id:JOB,head_sha:HEAD,status,summary,actions}),
+});
 
 test('special status is disabled without touching GitHub and checks fresh consent for every tool', async () => {
   const f = fixture({ settings:{ enabled:true, dotGitEnabled:false } });
@@ -48,9 +69,10 @@ test('special status is disabled without touching GitHub and checks fresh consen
   f.settings.dotGitEnabled = true;
   assert.deepEqual((await call(f.handler,'dot_git_status')).structuredContent, { provider:'dot-git-mcp', enabled:true, status:'ready', pr:1 });
   assert.deepEqual(f.calls, [['/repos/'+MAILBOX+'/pulls/1'],['/user']]);
+  assert.equal((await getDotGitStatus({ settingsStore:{ get:()=>f.settings }, api:f.api })).status,'ready');
   f.settings.enabled = false;
   assert.equal((await call(f.handler,'dot_git_status')).structuredContent.status,'disabled');
-  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls.length, 4);
 });
 
 test('disabling during submitted reviews allows no further API calls or writes', async () => {
@@ -59,22 +81,26 @@ test('disabling during submitted reviews allows no further API calls or writes',
     if (args[0] === '/user') settings.dotGitEnabled = false;
   } });
   const blocked = await call(f.handler,'dot_git_subagent_run',{mode:'summary'});
-  assert.equal(blocked.isError,true);
-  assert.match(blocked.content[0].text,/disabled/);
+  assert.equal(blocked.structuredContent.status,'disabled');
   assert.deepEqual(f.calls, [['/repos/'+MAILBOX+'/pulls/1'], ['/user']]);
 });
 
 test('ping stays v1 and review uses v2 with only an approved source PR and SHA', async () => {
   const f = fixture();
-  const summary = await call(f.handler,'dot_git_subagent_run',{mode:'summary'});
+  const summary = await call(f.handler,'dot_git_subagent_run',{mode:'summary',wait:false});
   assert.deepEqual(summary.structuredContent, { provider:'dot-git-mcp', status:'submitted', pr:1, jobId:JOB, headSha:HEAD, commentId:19 });
   assert.equal(requestBody(f.calls.at(-1)), encodeComment('agy-dot-request/v1',{job_id:JOB,head_sha:HEAD,mode:'summary'}));
 
-  const ui = await call(f.handler,'dot_git_subagent_run',{mode:'ui',sourcePr:7,sourceHeadSha:SOURCE_HEAD});
+  const ui = await call(f.handler,'dot_git_subagent_run',{mode:'ui',sourcePr:7,sourceHeadSha:SOURCE_HEAD,wait:false});
   assert.deepEqual(ui.structuredContent, { provider:'dot-git-mcp', status:'submitted', pr:1, jobId:JOB, headSha:HEAD, commentId:19, sourcePr:7, sourceHeadSha:SOURCE_HEAD });
   assert.deepEqual(f.calls.at(-2), ['/repos/'+REPO+'/pulls/7']);
   assert.equal(requestBody(f.calls.at(-1)), encodeComment('agy-dot-request/v2',{
     job_id:JOB,head_sha:HEAD,mode:'ui',source_pr:7,source_head_sha:SOURCE_HEAD,
+  }));
+  const inferred = await call(f.handler,'dot_git_subagent_run',{mode:'tests',sourcePr:7,wait:false});
+  assert.equal(inferred.structuredContent.sourceHeadSha,SOURCE_HEAD);
+  assert.equal(requestBody(f.calls.at(-1)), encodeComment('agy-dot-request/v2',{
+    job_id:JOB,head_sha:HEAD,mode:'tests',source_pr:7,source_head_sha:SOURCE_HEAD,
   }));
 });
 
@@ -91,6 +117,8 @@ test('rejects prompt, shell, arbitrary destinations, malformed IDs and stale/for
     { ...testArgs, sourceHeadSha:'HEAD' },
     { ...testArgs, mode:'all' },
     { ...testArgs, mode:'summary' },
+    { ...testArgs, wait:'false' },
+    { ...testArgs, timeoutMs:300001 },
   ]) {
     assert.equal((await call(f.handler,'dot_git_subagent_run',args)).isError,true);
   }
@@ -104,6 +132,16 @@ test('rejects prompt, shell, arbitrary destinations, malformed IDs and stale/for
   ]) {
     const p = fixture({ sourcePr });
     assert.equal((await call(p.handler,'dot_git_subagent_run',testArgs)).isError,true);
+    assert.ok(p.calls.every(args => args[0] !== '--method'));
+  }
+  for (const sourcePr of [
+    {...source, state:'closed'},
+    {...source, user:{...owner,id:123}},
+    {...source, head:{...source.head, sha:''}},
+    {...source, head:{...source.head, repo:{full_name:'foreign/fork'}}},
+  ]) {
+    const p = fixture({ sourcePr });
+    assert.equal((await call(p.handler,'dot_git_subagent_run',{mode:'ui',sourcePr:7})).isError,true);
     assert.ok(p.calls.every(args => args[0] !== '--method'));
   }
 
@@ -142,6 +180,8 @@ test('uses installed-style MCP config and exercises the real disabled stdio entr
   const cfg = JSON.parse(fs.readFileSync(new URL('../mcp_config.json',import.meta.url),'utf8'));
   assert.equal(cfg.mcpServers['dot-git-mcp'].command,'node');
   assert.deepEqual(cfg.mcpServers['dot-git-mcp'].args,['./scripts/dot-git-mcp.mjs']);
+  assert.equal(cfg.mcpServers['dot-git-mcp'].timeoutSeconds,600);
+  assert.equal(cfg.mcpServers['dot-git-mcp'].tools.dot_git_subagent_run.background,'always');
   const root = new URL('..',import.meta.url);
   const script = new URL(cfg.mcpServers['dot-git-mcp'].args[0], root);
   assert.equal(script.protocol,pathToFileURL(dir).protocol);
@@ -158,7 +198,7 @@ test('uses installed-style MCP config and exercises the real disabled stdio entr
   assert.equal(res.status,0,res.stderr || res.error?.message);
   const map = new Map(res.stdout.trim().split('\n').map(line => { const msg=JSON.parse(line); return [msg.id,msg.result]; }));
   assert.equal(map.get(1).serverInfo.name,'dot-git-mcp');
-  assert.deepEqual(map.get(2).tools.map(t=>t.name),['dot_git_status','dot_git_subagent_run','dot_git_subagent_result']);
+  assert.deepEqual(map.get(2).tools.map(t=>t.name),['dot_git_status','dot_git_subagent_run','dot_git_subagent_result','dot_git_list_jobs']);
   assert.equal(map.get(3).structuredContent.status,'disabled');
   assert.equal(map.get(4).structuredContent.status,'disabled');
 });
