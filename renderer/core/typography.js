@@ -2,7 +2,7 @@
 // line-height, letter-spacing, color, padding, border-radius) from native DOM elements and
 // exposes them as CSS custom properties so Agy Lite UI always matches the running app.
 
-const RUNNING_GROUP_ATTR = 'data-agy-lite-running-group';
+const GROUP_ATTRS = ['data-agy-lite-running-group', 'data-agy-lite-completed-group'];
 
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
 
@@ -11,9 +11,9 @@ function safeCS(el, getCS) {
   try { return getCS(el) || null; } catch { return null; }
 }
 
-function outsideRunningGroup(node) {
+function outsidePluginGroups(node) {
   for (let cur = node; cur; cur = cur.parentNode) {
-    if (cur.hasAttribute?.(RUNNING_GROUP_ATTR)) return false;
+    if (GROUP_ATTRS.some((attr) => cur.hasAttribute?.(attr))) return false;
   }
   return true;
 }
@@ -56,7 +56,7 @@ export function readSidebarTypography(doc = globalThis.document, getCS = globalT
   if (!sidebar) return out;
 
   // Section header sample (e.g. "Dự án" / "Projects" h2)
-  const hdr = queryAllSafe(sidebar, 'h2').find(outsideRunningGroup) || null;
+  const hdr = queryAllSafe(sidebar, 'h2').find(outsidePluginGroups) || null;
   const hdrCs = safeCS(hdr, getCS);
   if (hdrCs) {
     if (clean(hdrCs.fontFamily)) out['--agy-lite-sb-hdr-font'] = clean(hdrCs.fontFamily);
@@ -69,9 +69,9 @@ export function readSidebarTypography(doc = globalThis.document, getCS = globalT
   }
 
   // Conversation row sample (preferred: [data-testid="conversation-row-sidebar"])
-  let row = queryAllSafe(sidebar, '[data-testid="conversation-row-sidebar"]').find(outsideRunningGroup) || null;
+  let row = queryAllSafe(sidebar, '[data-testid="conversation-row-sidebar"]').find(outsidePluginGroups) || null;
   if (!row) {
-    const link = queryAllSafe(sidebar, 'a[href^="/c/"]').find(outsideRunningGroup);
+    const link = queryAllSafe(sidebar, 'a[href^="/c/"]').find(outsidePluginGroups);
     row = link?.parentNode || null;
   }
   if (!row) {

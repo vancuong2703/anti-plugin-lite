@@ -23,6 +23,7 @@ test('defaults match spec', () => {
   assert.equal(DEFAULTS.sidebarQuota, true);
   assert.equal(DEFAULTS.cacheHitBadge, true);
   assert.equal(DEFAULTS.unreadBadge, true);
+  assert.equal(DEFAULTS.completedGroup, true);
   assert.equal(DEFAULTS.externalSubagentsSidebar, true);
   assert.equal(DEFAULTS.quotaPollSeconds, 30);
   assert.equal(DEFAULTS.quota5hColor, '#22c55e');
@@ -70,10 +71,11 @@ test('rejects invalid value', () => {
   assert.throws(() => store.set({ cacheHitBadge: 1 }), { message: 'INVALID_VALUE:cacheHitBadge' });
   assert.throws(() => store.set({ unreadBadge: null }), { message: 'INVALID_VALUE:unreadBadge' });
   assert.throws(() => store.set({ externalSubagentsSidebar: 'no' }), { message: 'INVALID_VALUE:externalSubagentsSidebar' });
-  const updated = store.set({ sidebarQuota: false, cacheHitBadge: false, unreadBadge: false, externalSubagentsSidebar: false });
+  const updated = store.set({ sidebarQuota: false, cacheHitBadge: false, unreadBadge: false, completedGroup: false, externalSubagentsSidebar: false });
   assert.equal(updated.sidebarQuota, false);
   assert.equal(updated.cacheHitBadge, false);
   assert.equal(updated.unreadBadge, false);
+  assert.equal(store.get().completedGroup, false);
   assert.equal(updated.externalSubagentsSidebar, false);
 });
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectRunningItems, runningGroupFeature } from '../renderer/features/running-group.js';
+import { collectRunningItems, completedGroupFeature, runningGroupFeature, updateUnseenCompletions } from '../renderer/features/running-group.js';
 
 test('collectRunningItems matches Antigravity status enum, waitingSteps, notFullyIdle, and exclusions', () => {
   const state = {
@@ -287,4 +287,85 @@ test('running-group syncs sidebar computed typography onto rootEl and localizes 
     globalThis.document = prevDoc;
     globalThis.getComputedStyle = prevCS;
   }
+});
+
+test('only newly finished roots count; viewed, restarted, removed and archived chats do not count', () => {
+  const summaries = { old: { status: 1 }, done: { status: 1 }, viewed: { status: 1 },
+    rerun: { status: 2 }, archived: { status: 1, archived: true }, child: { status: 1, parentId: 'done' } };
+  const next = updateUnseenCompletions(new Set(['done', 'viewed', 'archived', 'child', 'removed']),
+    [{ id: 'rerun' }], summaries, ['archived', 'rerun'], 'viewed');
+  assert.deepEqual(next.unseen, ['done']);
+  assert.deepEqual(next.items.map(x => x.id), ['done']);
+  assert.deepEqual([...next.active], ['rerun']);
+});
+
+test('completed group follows Running, keeps unseen results, and clears only after viewing', async (tc) => {
+  tc.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const doc = new FakeNode('#doc');
+  doc.head = new FakeNode('head');
+  doc.body = new FakeNode('body');
+  doc.createElement = t => new FakeNode(t);
+  doc.createElementNS = (_ns, t) => new FakeNode(t);
+  doc.createTextNode = t => ({ nodeType: 3, textContent: String(t) });
+  doc.getElementById = () => null;
+  doc.querySelector = sel => doc.body.querySelector(sel);
+  const nav = doc.createElement('div');
+  nav.setAttribute('data-testid', 'sidebar-navigation-items');
+  doc.body.append(nav);
+  let focused = true;
+  doc.hasFocus = () => focused;
+  const saved = new Map();
+  const listeners = new Set();
+  const store = {
+    getState: () => state,
+    subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+  let state;
+  const publish = summaries => {
+    state = { trajectorySummaries: { summaries } };
+    for (const fn of listeners) fn();
+  };
+  const router = { navigate: ({ params: { cascadeId } }) => { globalThis.location.pathname = '/c/' + cascadeId; } };
+  const old = { document: globalThis.document, location: globalThis.location, localStorage: globalThis.localStorage };
+  let stopRunning, stopCompleted;
+  try {
+    globalThis.document = doc;
+    globalThis.location = { pathname: '/c/other' };
+    globalThis.localStorage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+    const ctx = { caps: { store, router } };
+    publish({ prior: { status: 1, title: 'Prior idle chat' } });
+    stopRunning = runningGroupFeature.mount(ctx);
+    stopCompleted = completedGroupFeature.mount(ctx);
+    let group = doc.querySelector('[data-agy-lite-completed-group]');
+    assert.equal(nav.nextSibling.nextSibling, group);
+    assert.equal(group.hasAttribute('hidden'), true);
+
+    // A short run happens entirely before the first scheduled UI refresh.
+    publish({ work: { status: 2, title: 'New result' } });
+    publish({ work: { status: 1, title: 'New result' } });
+    await Promise.resolve();
+    assert.equal(group.hasAttribute('hidden'), false);
+    assert.match(group.textContent, /Đã xong, chưa xem1New result/);
+
+    stopCompleted();
+    assert.equal(doc.querySelector('[data-agy-lite-completed-group]'), null);
+    stopCompleted = completedGroupFeature.mount(ctx);
+    group = doc.querySelector('[data-agy-lite-completed-group]');
+    const row = group.querySelector('[data-conversation-id="work"]');
+    assert.ok(row);
+    focused = false;
+    row.fire('click');
+    publish({ work: { status: 1, title: 'New result' } });
+    await Promise.resolve();
+    assert.equal(group.hasAttribute('hidden'), false);
+    focused = true;
+    publish({ work: { status: 1, title: 'New result' } });
+    tc.mock.timers.tick(250);
+    assert.equal(group.hasAttribute('hidden'), true);
+  } finally {
+    stopCompleted?.();
+    stopRunning?.();
+    Object.assign(globalThis, old);
+  }
+  assert.equal(listeners.size, 0);
 });

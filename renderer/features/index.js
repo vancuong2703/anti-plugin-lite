@@ -14,7 +14,7 @@ import { requestConfigFeature } from './request-config.js';
 import { branchingFeature } from './branching.js';
 import { messageEditFeature } from './message-edit.js';
 import { fileMenuFeature } from './file-menu.js';
-import { runningGroupFeature } from './running-group.js';
+import { runningGroupFeature, completedGroupFeature } from './running-group.js';
 import { externalModelFeature } from './external-model.js';
 import { accountTrackerFeature } from './account-tracker.js';
 import { moveConversationFeature } from './move-conversation.js';
@@ -40,6 +40,7 @@ export const FEATURES = [
   messageEditFeature,
   fileMenuFeature,
   runningGroupFeature,
+  completedGroupFeature,
   externalModelFeature,
   accountTrackerFeature,
   moveConversationFeature,

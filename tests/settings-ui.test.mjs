@@ -55,17 +55,17 @@ test('SETTINGS_UI: dependsOn, contextLimit, quotaPollSeconds, and ring color opt
 
 test('Phase 2 & 3 settings descriptions, feature registry, and EXPECTED_MOUNTED match', () => {
   const by = (k) => SETTINGS_UI.find((e) => e.key === k);
-  for (const key of ['sidebarQuota', 'cacheHitBadge', 'unreadBadge', 'externalSubagentsSidebar', 'thinkingBar', 'tokenStats', 'quotaMeter', 'fullTextSearch', 'subagentInfo', 'exportMarkdown', 'externalInNativeMenu', 'externalThinkingLevel', 'branching', 'messageEdit', 'fileMenu', 'runningGroup', 'moveConversation', 'importer']) {
+  for (const key of ['sidebarQuota', 'cacheHitBadge', 'unreadBadge', 'externalSubagentsSidebar', 'thinkingBar', 'tokenStats', 'quotaMeter', 'fullTextSearch', 'subagentInfo', 'exportMarkdown', 'externalInNativeMenu', 'externalThinkingLevel', 'branching', 'messageEdit', 'fileMenu', 'runningGroup', 'completedGroup', 'moveConversation', 'importer']) {
     assert.ok(by(key)?.description?.trim().length > 0, `${key} has non-empty description`);
   }
   assert.match(by('tokenStats').description, /biểu đồ nhiệt/i);
   assert.match(by('tokenStats').description, /cache hit/i);
   assert.doesNotMatch(by('composerBar').description, /Quota 5h/i);
   const ids = FEATURES.map((f) => f.id);
-  for (const id of ['sidebar-quota', 'context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'external-model', 'account-tracker', 'move-conversation', 'importer', 'quota-meter', 'thinking-bar', 'external-subagents-sidebar']) {
+  for (const id of ['sidebar-quota', 'context-popover', 'search-enhancer', 'export-menu', 'request-config', 'branching', 'message-edit', 'file-menu', 'running-group', 'completed-group', 'external-model', 'account-tracker', 'move-conversation', 'importer', 'quota-meter', 'thinking-bar', 'external-subagents-sidebar']) {
     assert.ok(ids.includes(id), `FEATURES includes ${id}`);
   }
   for (const e of SETTINGS_UI) assert.ok(typeof e.labelEn === 'string' && e.labelEn.trim().length > 0, `${e.key} has labelEn`);
-  assert.equal(ids.length, 23);
+  assert.equal(ids.length, 24);
   assert.deepEqual(ids, EXPECTED_MOUNTED);
 });

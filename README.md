@@ -44,6 +44,7 @@ Lấy cảm hứng và chuyển thể chọn lọc từ `agy-powertools` (giấy
 - **Sửa tin nhắn tại chỗ (`message-edit`)**: sửa tin nhắn inline và hoàn tác an toàn (`conversationOnly: true`), giữ bản nháp nếu gửi lại lỗi.
 - **Menu chuột phải cho file (`file-menu`)**: chuột phải vào liên kết `file://` trong chat hoặc cây Files để **Đính kèm vào chat**, **Mở bằng** (tự dò editor/terminal trên Windows), **Mở thư mục chứa file**, hoặc **Sao chép đường dẫn**.
 - **Nhóm hội thoại đang chạy (`running-group`)**: ghim hội thoại đang chạy, subagent (gộp về hội thoại gốc) và mục **Chờ duyệt** lên đầu thanh bên, tự ẩn khi rỗng.
+- **Đã xong, chưa xem**: xuất hiện dưới **Đang chạy** khi hội thoại vừa kết thúc mà bạn chưa mở xem. Mở hội thoại để bỏ khỏi nhóm. Bật/tắt riêng tại **Agy Lite → Hội thoại → Đã xong, chưa xem**.
 
 > **Lộ trình còn lại**: Nhập hội thoại từ Claude Code & ChatGPT (Phase 4).
 

@@ -20,6 +20,7 @@ export const EXPECTED_MOUNTED = [
   'message-edit',
   'file-menu',
   'running-group',
+  'completed-group',
   'external-model',
   'account-tracker',
   'move-conversation',
