@@ -148,12 +148,32 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     const p = await checkedPr(a.pr);
     if (p.head.sha !== a.headSha) return { status:'stale', jobId:a.jobId };
     if (mailboxReviews) await checkedLogin();
-    const comments = await api([endpoint+'/issues/'+a.pr+'/comments?per_page=100&sort=created&direction=desc']);
-    if (!Array.isArray(comments)) throw Error('Invalid GitHub response.');
-    for (const comment of comments) {
-      if (mailboxReviews && comment?.user?.id !== OWNER_ID) continue;
-      const result = parseResult(comment, a, actors);
-      if (result) return { jobId:a.jobId, commentId:comment.id, ...result };
+    const fetchPage = async page => {
+      const list = await api([endpoint+'/issues/'+a.pr+'/comments?per_page=100&page='+page]);
+      if (!Array.isArray(list)) throw Error('Invalid GitHub response.');
+      return list;
+    };
+    const matchIn = list => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const comment = list[i];
+        if (mailboxReviews && comment?.user?.id !== OWNER_ID) continue;
+        const result = parseResult(comment, a, actors);
+        if (result) return { jobId:a.jobId, commentId:comment.id, ...result };
+      }
+      return null;
+    };
+    const lastPage = Number.isSafeInteger(p.comments) && p.comments > 100 ? Math.ceil(p.comments / 100) : 1;
+    const last = await fetchPage(lastPage);
+    if (last.length === 100) {
+      const overflow = await fetchPage(lastPage + 1);
+      const foundOverflow = matchIn(overflow);
+      if (foundOverflow) return foundOverflow;
+    }
+    const foundLast = matchIn(last);
+    if (foundLast) return foundLast;
+    if (lastPage > 1) {
+      const foundPrev = matchIn(await fetchPage(lastPage - 1));
+      if (foundPrev) return foundPrev;
     }
     return { status:'pending', jobId:a.jobId };
   };

@@ -84,3 +84,63 @@ test('private mailbox accepts a ping but not PR file review or an arbitrary repo
   const publicBridge = createBridge({repository:mailbox,allowedPr:3,api:async()=>({...pr,head:{sha,repo:{full_name:mailbox,private:false}},base:{repo:{full_name:mailbox,private:false}}})});
   await assert.rejects(publicBridge('dot_submit',{pr:3,mode:'summary'}),/must stay private/);
 });
+
+test('dot_result paginates beyond 100 comments, falls back to previous page, and handles overflow race', async () => {
+  const older = { ...result({ ...output, summary:'Older' }), id:201 };
+  const newer = { ...result({ ...output, summary:'Newer' }), id:205 };
+
+  // 1) p.comments === 205: queries page=3 first and scans newest-first
+  const calls1 = [];
+  const bridge1 = createBridge({
+    allowedPr:3, resultActor:'trusted-bot[bot]',
+    api: async a => {
+      calls1.push(a[0]);
+      if (a[0].endsWith('/pulls/3')) return { ...pr, comments:205 };
+      if (a[0].endsWith('/issues/3/comments?per_page=100&page=3')) return [older, newer];
+      throw Error('Unexpected call: ' + a[0]);
+    },
+  });
+  const r1 = await bridge1('dot_result', job);
+  assert.equal(r1.commentId, 205);
+  assert.equal(r1.summary, 'Newer');
+  assert.deepEqual(calls1.slice(1), ['/repos/' + repo + '/issues/3/comments?per_page=100&page=3']);
+
+  // 2) Boundary fallback: page=3 has no match, falls back to page=2
+  const calls2 = [];
+  const bridge2 = createBridge({
+    allowedPr:3, resultActor:'trusted-bot[bot]',
+    api: async a => {
+      calls2.push(a[0]);
+      if (a[0].endsWith('/pulls/3')) return { ...pr, comments:205 };
+      if (a[0].endsWith('/issues/3/comments?per_page=100&page=3')) return [];
+      if (a[0].endsWith('/issues/3/comments?per_page=100&page=2')) return [older];
+      throw Error('Unexpected call: ' + a[0]);
+    },
+  });
+  const r2 = await bridge2('dot_result', job);
+  assert.equal(r2.commentId, 201);
+  assert.deepEqual(calls2.slice(1), [
+    '/repos/' + repo + '/issues/3/comments?per_page=100&page=3',
+    '/repos/' + repo + '/issues/3/comments?per_page=100&page=2',
+  ]);
+
+  // 3) Overflow race: p.comments === 100 and page=1 returns 100 comments -> checks page=2
+  const calls3 = [];
+  const fullPage = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, user:{ login:'stranger' }, body:'noise' }));
+  const bridge3 = createBridge({
+    allowedPr:3, resultActor:'trusted-bot[bot]',
+    api: async a => {
+      calls3.push(a[0]);
+      if (a[0].endsWith('/pulls/3')) return { ...pr, comments:100 };
+      if (a[0].endsWith('/issues/3/comments?per_page=100&page=1')) return fullPage;
+      if (a[0].endsWith('/issues/3/comments?per_page=100&page=2')) return [newer];
+      throw Error('Unexpected call: ' + a[0]);
+    },
+  });
+  const r3 = await bridge3('dot_result', job);
+  assert.equal(r3.commentId, 205);
+  assert.deepEqual(calls3.slice(1), [
+    '/repos/' + repo + '/issues/3/comments?per_page=100&page=1',
+    '/repos/' + repo + '/issues/3/comments?per_page=100&page=2',
+  ]);
+});
