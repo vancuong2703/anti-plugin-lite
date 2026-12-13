@@ -482,3 +482,41 @@ test('uses installed-style MCP config and exercises the real disabled stdio entr
   assert.equal(map.get(3).structuredContent.status,'disabled');
   assert.equal(map.get(4).structuredContent.status,'disabled');
 });
+
+test('opt-in session descriptor survives history and requires an owner result with matching verified settings', async t => {
+  const { jobsStore } = storeFixture(t);
+  const prior = '3ac3194c-17b2-45dc-8b3f-f0b1f222f202';
+  const session = { intent:'resume', previous_job_id:prior };
+  const settingsStore = { get:()=>({enabled:true,dotGitEnabled:true}) };
+  let payload, resultSession;
+  const api = async a => {
+    if (a[0] === '/user') return owner;
+    if (a[0] === '/repos/' + MAILBOX + '/pulls/1') return mailbox;
+    if (a[0] === '/repos/' + REPO) return { owner, default_branch:'main' };
+    if (a[0].includes('/commits/')) return { sha:SOURCE_HEAD };
+    if (a[0] === '--method') {
+      payload = JSON.parse(requestBody(a).split('\n')[2]);
+      return {id:19,user:owner};
+    }
+    if (a[0].includes('/issues/1/comments?')) return [{id:22,user:owner,body:encodeComment('agy-dot-result/v2',{
+      job_id:JOB, head_sha:HEAD, status:'done', summary:'Checked', actions:[{type:'show_summary'}],
+      ...(resultSession ? {session:resultSession} : {}),
+    })}];
+    throw Error('Unexpected API');
+  };
+  const handler = () => createDotGitHandler({settingsStore,jobsStore,api,makeId:()=>JOB});
+  const submit = async session => call(handler(),'dot_git_subagent_run',{mode:'ask',task:'Review input validation',session,wait:false});
+  const poll = async () => (await call(handler(),'dot_git_subagent_result',{jobId:JOB,headSha:HEAD})).structuredContent;
+  assert.equal((await submit({intent:'resume'})).isError,true);
+  assert.equal((await submit({intent:'new',workerId:'not-allowed'})).isError,true);
+  assert.equal(payload,undefined);
+  assert.equal((await submit(session)).structuredContent.status,'submitted');
+  assert.deepEqual(payload.session,session);
+  assert.deepEqual(jobsStore.get(JOB).session,session);
+  assert.equal((await poll()).status,'pending');
+  resultSession = {disposition:'started',model:'gpt-6.3-astra',effort:'xhigh',speed:'fast'};
+  assert.equal((await poll()).status,'pending');
+  resultSession = {...resultSession,disposition:'resumed'};
+  assert.deepEqual((await poll()).sessionReceipt,resultSession);
+  assert.deepEqual(jobsStore.get(JOB).sessionReceipt,resultSession);
+});

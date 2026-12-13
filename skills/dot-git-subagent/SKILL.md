@@ -30,3 +30,16 @@ Examples:
 ```
 
 The last example is allowed only after explicit Draft PR opt-in. Requests use v1 for pings, v2 for legacy PR-only ui/tests, and v3 for Phase 2. Both v1 and v2 result formats remain supported.
+
+### Optional worker session routing (only when the receiver is confirmed enabled)
+
+Choose the route yourself. For an independent request use `session:{intent:"new"}`.
+For a clear follow-up, use `session:{intent:"resume",previous_job_id:"…"}` with
+the latest successful job that has a verified `sessionReceipt` in the same
+repo, source PR/ref and delivery permission. Use `dot_git_list_jobs` to find
+it if needed. A shared repo alone is not a reason to reuse a session. Send
+only the new request; never send a raw conversation or a worker thread ID.
+If the previous job is still active, wait for that result first. If the
+receiver cannot resume the worker, report blocked; don't retry as a new
+session. A receipt only reports the settings for the worker that ran; it
+does not prove a cache hit. Omit `session` for legacy or unknown receivers.

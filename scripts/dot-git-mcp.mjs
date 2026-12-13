@@ -5,6 +5,7 @@ import { agyPaths } from '../lib/paths.mjs';
 import { createSettingsStore, parseDotGitAllowedRepos } from '../lib/settings.mjs';
 import { attachStdioTransport } from '../lib/mcp-stdio.mjs';
 import { createDotGitJobsStore, safeSummary } from '../lib/dot-git-jobs.mjs';
+import { normalizeSessionRequest } from '../lib/dot-git-session.mjs';
 import { captureLiveUiSnapshot, UI_SNAPSHOT_REGIONS } from '../lib/dot-git-ui-snapshot.mjs';
 import { ALL_MODES, hasSecret, sanitizeContext, sanitizeTask, sanitizePaths, createBridge, createHandler, DotGitSubmitUnknownError, exact, github, isObject, MAILBOX, OWNER, prField, SHA_PATTERN } from './dot-review-mcp.mjs';
 
@@ -34,7 +35,7 @@ export const DOT_GIT_TOOLS = [
   },
   {
     name:'dot_git_subagent_run',
-    description:'Only when the user asks: start one background Dot Git job. Modes: summary ping; ui/tests/code-review/security static review; ask a bounded question; implement creates a Draft PR only with explicit settings opt-in. Use sourceRepo plus sourcePr or sourceRef, optional task/paths, sanitized context and exact sourceHeadSha. Never include secrets. Waits by default, never resubmits; recover uncertain jobs with dot_git_list_jobs and dot_git_subagent_result.',
+    description:'Only when the user asks: start one background Dot Git job. Modes: summary ping; ui/tests/code-review/security static review; ask a bounded question; implement creates a Draft PR only with explicit settings opt-in. Use sourceRepo plus sourcePr or sourceRef, optional task/paths, sanitized context and exact sourceHeadSha. If session routing is enabled on the receiver, choose session:intent=new for independent work, or intent=resume with the last successful job ID only for a clear follow-up on the same source and permission. Do not infer continuation from the repo alone. Never include secrets. Waits by default, never resubmits; recover uncertain jobs with dot_git_list_jobs and dot_git_subagent_result.',
     inputSchema:{
       type:'object',
       properties:{
@@ -42,6 +43,11 @@ export const DOT_GIT_TOOLS = [
         sourceRef:{ type:'string', minLength:1, maxLength:120 }, sourceHeadSha:SHA_FIELD,
         task:{ type:'string', minLength:1, maxLength:3000 },
         context:{ type:'string', minLength:1, maxLength:6000, description:'Optional sanitized observational evidence (e.g. from dot_git_capture_ui or sanitized Windows test failure log). Never include secrets or chat contents.' },
+        session:{ description:'Opt-in; receiver must support strict worker routing. Use a verified previous job ID, never a worker identifier.',
+          oneOf:[
+            { type:'object', properties:{ intent:{const:'new'} }, required:['intent'], additionalProperties:false },
+            { type:'object', properties:{ intent:{const:'resume'}, previous_job_id:{type:'string', format:'uuid'} }, required:['intent','previous_job_id'], additionalProperties:false },
+          ] },
         paths:{ type:'array', minItems:1, maxItems:12, items:{ type:'string', minLength:1, maxLength:200 } },
         wait:{ type:'boolean', default:true },
         timeoutMs:{ type:'integer', minimum:1, maximum:DOT_GIT_MAX_WAIT_MS, description:'Maximum wait after the request was posted, including result lookups. Defaults to 540000 ms for implement, 300000 ms otherwise.' },
@@ -112,11 +118,12 @@ function parseRun(args) {
     throw Error('Use a boolean wait and timeoutMs from 1 to 600000.');
   }
   const submit = { pr:MAILBOX_PR, mode:work.mode };
-  if (!ALL_MODES.includes(work.mode) || !Object.keys(work).every(k => ['mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context'].includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
+  if (!ALL_MODES.includes(work.mode) || !Object.keys(work).every(k => ['mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context','session'].includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
   if (work.mode === 'summary' && !exact(work, ['mode'])) throw Error('Use summary alone for a ping.');
   if (Object.hasOwn(work, 'task')) work.task = sanitizeTask(work.task);
   if (Object.hasOwn(work, 'paths')) work.paths = sanitizePaths(work.paths);
   if (Object.hasOwn(work, 'context')) work.context = sanitizeContext(work.context);
+  if (Object.hasOwn(work, 'session') && !(work.session = normalizeSessionRequest(work.session))) throw Error('Invalid Dot Git session routing.');
   Object.assign(submit, work);
 
 
@@ -135,12 +142,13 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
       ...(job.sourceHeadSha === undefined ? {} : { sourceHeadSha:job.sourceHeadSha }),
       ...(job.sourceRepo === undefined ? {} : { sourceRepo:job.sourceRepo }),
       ...(job.sourceRef === undefined ? {} : { sourceRef:job.sourceRef }),
+      ...(job.session ? { session:job.session } : {}),
     };
   }
 
   async function record(record, result) {
     if (!record || !jobsStore) return true;
-    const { commentId, status, summary, actions, findings, resultPr } = result;
+    const { commentId, status, summary, actions, findings, resultPr, session } = result;
     const next = {
       ...record, status:status === 'pending' && record.status === 'submit_unknown' ? 'submit_unknown' : status,
       updatedAt:Math.max(record.updatedAt, timestamp()),
@@ -150,6 +158,7 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
       ...(actions === undefined ? {} : { actions }),
       ...(findings === undefined ? {} : { findings }),
       ...(resultPr === undefined ? {} : { resultPr }),
+      ...(session === undefined || !terminal.has(status) ? {} : { sessionReceipt:session }),
     };
     try {
       await jobsStore.put(next);
@@ -191,8 +200,8 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
     const deadline = clock() + timeoutMs;
     const finish = async result => {
       historySaved = await record(entry, result) && historySaved;
-      const { commentId:resultCommentId, ...reply } = result;
-      return resultFor({ ...job, ...reply, ...(resultCommentId === undefined ? {} : { resultCommentId }) });
+      const { commentId:resultCommentId, session:sessionReceipt, ...reply } = result;
+      return resultFor({ ...job, ...reply, ...(sessionReceipt ? { sessionReceipt } : {}), ...(resultCommentId === undefined ? {} : { resultCommentId }) });
     };
     for (let poll = 0; ; poll++) {
       if (!enabled() || (implement && !allowImplement())) return finish({ status:'disabled', enabled:false });
@@ -205,7 +214,7 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
       if (!enabled() || (implement && !allowImplement())) return finish({ status:'disabled', enabled:false });
       if (clock() >= deadline) return finish({ status:'pending', timedOut:true });
       let result;
-      try { result = await getReply(job, deadline, { mode:submit.mode, sourceRepo:job.sourceRepo }); }
+      try { result = await getReply(job, deadline, { mode:submit.mode, sourceRepo:job.sourceRepo, session:job.session }); }
       catch (error) {
         if (error instanceof DotGitDisabled || !enabled()) return finish({ status:'disabled', enabled:false });
         if (error instanceof DotGitDeadline || clock() >= deadline) return finish({ status:'pending', timedOut:true });
@@ -240,7 +249,8 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
       if (entry?.mode === 'implement' && !allowImplement()) return disabled();
       const result = await getReply(args, undefined, entry);
       const historySaved = entry ? await record(entry, result) : true;
-      return { provider:PROVIDER, ...result,
+      const { session:sessionReceipt, ...reply } = result;
+      return { provider:PROVIDER, ...reply, ...(sessionReceipt ? { sessionReceipt } : {}),
         ...(entry ? Object.fromEntries(['sourceRepo','sourceRef','taskPreview'].filter(k => entry[k] !== undefined).map(k => [k, entry[k]])) : {}),
         ...(historySaved ? {} : { historySaved:false }) };
     }

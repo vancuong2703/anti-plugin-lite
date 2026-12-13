@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { normalizeSessionRequest, normalizeSessionReceipt } from '../lib/dot-git-session.mjs';
 import { attachStdioTransport } from '../lib/mcp-stdio.mjs';
 import { DOT_GIT_OWNER, DEFAULT_DOT_GIT_REPO, DOT_GIT_MAILBOX_REPO, isValidDotGitAllowedRepos } from '../lib/settings.mjs';
 
@@ -103,7 +104,7 @@ export function parseResult(comment, job, actors) {
   let x;
   try { x = JSON.parse(comment.body.slice(prefix.length, -4)); } catch { return null; }
   const required = ['job_id','head_sha','status','summary','actions'];
-  if (!(v2 ? isObject(x) && required.every(k => Object.hasOwn(x, k)) && Object.keys(x).every(k => [...required,'findings','pr'].includes(k)) : exact(x, required)) || x.job_id !== job.jobId || x.head_sha !== job.headSha ||
+  if (!(v2 ? isObject(x) && required.every(k => Object.hasOwn(x, k)) && Object.keys(x).every(k => [...required,'findings','pr','session'].includes(k)) : exact(x, required)) || x.job_id !== job.jobId || x.head_sha !== job.headSha ||
       !['done','blocked'].includes(x.status) || typeof x.summary !== 'string' || !x.summary.trim() || x.summary.length > 4000 ||
       !Array.isArray(x.actions) || x.actions.length > 4) return null;
   const actions = [];
@@ -126,7 +127,11 @@ export function parseResult(comment, job, actors) {
     if (!resultPr || job.mode !== 'implement' || typeof job.sourceRepo !== 'string' ||
         resultPr.repo.toLowerCase() !== job.sourceRepo.toLowerCase()) return null;
   }
-  return { status:x.status, summary:x.summary, actions, ...(findings ? { findings } : {}), ...(resultPr ? { resultPr } : {}) };
+  const receipt = v2 && Object.hasOwn(x, 'session') ? normalizeSessionReceipt(x.session, job.session) : null;
+  if (v2 && Object.hasOwn(x, 'session') && (!receipt || x.status !== 'done')) return null;
+  if (job.session && x.status === 'done' && !receipt) return null;
+  return { status:x.status, summary:x.summary, actions, ...(findings ? { findings } : {}),
+    ...(resultPr ? { resultPr } : {}), ...(receipt ? { session:receipt } : {}) };
 }
 
 export class DotGitSubmitUnknownError extends Error {
@@ -191,10 +196,10 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     }
     if (name === 'dot_submit') {
       const v3 = isObject(a) && (['code-review','security','ask','implement'].includes(a.mode) ||
-        (['ui','tests'].includes(a.mode) && (['sourceRef','task','paths','context'].some(k => Object.hasOwn(a, k)) ||
+        (['ui','tests'].includes(a.mode) && (['sourceRef','task','paths','context','session'].some(k => Object.hasOwn(a, k)) ||
           (Object.hasOwn(a, 'sourceRepo') && (typeof a.sourceRepo !== 'string' || a.sourceRepo.toLowerCase() !== REPO.toLowerCase())))));
       if (v3) {
-        const keys = ['pr','mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context'];
+        const keys = ['pr','mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context','session'];
         if (!ALL_MODES.includes(a.mode) || !Object.keys(a).every(k => keys.includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
         if (a.mode === 'implement' && !allowImplement) throw Error('Dot Git implement requires explicit Draft PR opt-in.');
         if (Object.hasOwn(a, 'sourcePr') && Object.hasOwn(a, 'sourceRef')) throw Error('Use sourcePr or sourceRef, not both.');
@@ -207,6 +212,8 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
         const cleanTask = Object.hasOwn(a, 'task') ? sanitizeTask(a.task) : undefined;
         const cleanPaths = Object.hasOwn(a, 'paths') ? sanitizePaths(a.paths) : undefined;
         const cleanContext = Object.hasOwn(a, 'context') ? sanitizeContext(a.context) : undefined;
+        const session = Object.hasOwn(a, 'session') ? normalizeSessionRequest(a.session) : undefined;
+        if (session === null || (session && !mailboxReviews)) throw Error('Session routing requires the approved private mailbox.');
         if (['ask','implement'].includes(a.mode) && !cleanTask) throw Error('This mode requires a task.');
         if (['ui','tests'].includes(a.mode) && a.sourcePr === undefined && a.sourceRef === undefined) throw Error('ui/tests require sourcePr or sourceRef.');
         const p = await checkedPr(a.pr);
@@ -224,12 +231,13 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
         }
         const jobId = makeId();
         if (!idValid(jobId)) throw Error('Invalid generated job ID.');
+        if (session?.previous_job_id === jobId) throw Error('A job cannot resume itself.');
         const delivery = a.mode === 'implement' ? 'draft_pr' : 'read_only';
         const request = { job_id:jobId, head_sha:p.head.sha, mode:a.mode, source_repo:targetRepo,
           ...(a.sourcePr !== undefined ? { source_pr:a.sourcePr } : { source_ref:resolvedRef }),
-          source_head_sha:resolvedSha, ...(cleanTask ? { task:cleanTask } : {}), ...(cleanPaths ? { paths:cleanPaths } : {}), ...(cleanContext ? { context:cleanContext } : {}), delivery, allow_main_push:false };
+          source_head_sha:resolvedSha, ...(cleanTask ? { task:cleanTask } : {}), ...(cleanPaths ? { paths:cleanPaths } : {}), ...(cleanContext ? { context:cleanContext } : {}), delivery, allow_main_push:false, ...(session ? { session } : {}) };
         const job = { pr:a.pr, jobId, headSha:p.head.sha, sourceRepo:targetRepo,
-          ...(a.sourcePr !== undefined ? { sourcePr:a.sourcePr } : { sourceRef:resolvedRef }), sourceHeadSha:resolvedSha, delivery };
+          ...(a.sourcePr !== undefined ? { sourcePr:a.sourcePr } : { sourceRef:resolvedRef }), sourceHeadSha:resolvedSha, delivery, ...(session ? { session } : {}) };
         if (onSubmitting) await onSubmitting(job);
         try {
           beforeSubmit?.(targetRepo);
@@ -295,7 +303,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
       for (let i = list.length - 1; i >= 0; i--) {
         const comment = list[i];
         if (mailboxReviews && comment?.user?.id !== OWNER_ID) continue;
-        const result = parseResult(comment, { ...a, mode:resultJob.mode, sourceRepo:resultJob.sourceRepo }, actors);
+        const result = parseResult(comment, { ...a, mode:resultJob.mode, sourceRepo:resultJob.sourceRepo, session:resultJob.session }, actors);
         if (result) return { jobId:a.jobId, commentId:comment.id, ...result };
       }
       return null;

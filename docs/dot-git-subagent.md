@@ -92,5 +92,61 @@ Trường `context` tùy chọn trong `agy-dot-request/v3` là bằng chứng qu
 }
 ```
 
-`findings` và `pr` là hai trường tùy chọn duy nhất; bỏ `pr` nếu không có Draft PR. `summary` không rỗng, tối đa 4000 ký tự; tối đa 4 action, chỉ `show_summary` hoặc (khi done) `offer_test` với preset `bridge-unit`/`npm-test`. Finding có đúng severity/file/message và line tùy chọn (1–1000000); message tối đa 400, file tương đối tối đa 200 ký tự, không `..`/URL/control character. PR phải thuộc owner, không mailbox, số nguyên dương hợp lệ, branch hợp lệ không main/master, SHA đúng định dạng và draft đúng `true`; không gửi URL tự chọn. Khi bị chặn dùng `status: "blocked"`, không kèm offer_test. Không thêm tool name, command, argument, URL hoặc trường ngoài schema.
+`Với job cũ, `findings` và `pr` là hai trường tùy chọn duy nhất; bỏ `pr` nếu không có Draft PR. `summary` không rỗng, tối đa 4000 ký tự; tối đa 4 action, chỉ `show_summary` hoặc (khi done) `offer_test` với preset `bridge-unit`/`npm-test`. Finding có đúng severity/file/message và line tùy chọn (1–1000000); message tối đa 400, file tương đối tối đa 200 ký tự, không `..`/URL/control character. PR phải thuộc owner, không mailbox, số nguyên dương hợp lệ, branch hợp lệ không main/master, SHA đúng định dạng và draft đúng `true`; không gửi URL tự chọn. Khi bị chặn dùng `status: "blocked"`, không kèm offer_test. Không thêm tool name, command, argument, URL hoặc trường ngoài schema.
 
+
+## Phiên worker (tùy chọn, cần bật phía nhận)
+
+Không đổi luồng mặc định: request không có `session` vẫn dùng đúng v1/v2/v3 hiện tại.
+Chỉ khi phía nhận đã có worker adapter và sổ phiên bền vững, agent gọi MCP
+được tự chọn hai kiểu dưới đây. Người dùng không phải gõ mã việc: agent lấy
+mã job gần nhất đã thành công từ kết quả hoặc `dot_git_list_jobs`.
+
+- **Việc độc lập hoặc không có liên hệ rõ:** `"session":{"intent":"new"}`. Cùng repo không có nghĩa là cùng cuộc việc. Hai phiên độc lập có thể chạy song song.
+- **Việc tiếp nối rõ, cùng repo và PR/ref, cùng quyền read-only/draft:** gửi
+  `"session":{"intent":"resume","previous_job_id":"<UUID job thành công mới nhất>"}`
+  và chỉ gửi chỉ dẫn mới. Chờ lượt trước xong trước khi gửi lượt kế tiếp. Mỗi job vẫn có ID riêng; đừng dùng ID nội bộ của Codex.
+- **Mất phiên, đổi repo/ref/quyền hoặc không xác minh được model:** không âm
+  thầm mở worker khác. Trả blocked, giải thích ngắn. Muốn chuyển từ rà sang
+  sửa, khởi tạo phiên draft riêng với phạm vi được cấp lại và bản tóm tắt
+  cần thiết, thay vì nâng quyền trên worker rà.
+
+Kết quả v2 thành công của request có `session` bắt buộc kèm receipt, ví dụ
+`"session":{"disposition":"resumed","model":"gpt-6.3-astra","effort":"xhigh","speed":"fast"}`.
+Dùng `started` cho phiên mới, `resumed` cho tiếp nối; tốc độ có thể là
+`standard` nếu bộ nhận đã được cấu hình như vậy từ khi mở phiên. Không đưa
+thread ID, bí mật hoặc số liệu cache suy đoán vào receipt. Kết quả blocked
+không có receipt. Agy Lite gọi receipt đã kiểm tra là `sessionReceipt`.
+Điều này xác nhận worker/phiên, **không** chứng minh cache hit.
+
+### Tích hợp phía nhận
+
+`lib/dot-git-session-router.mjs` chứa sổ SQLite và hàm dispatch để tích hợp
+vào **receiver đã xác thực phạm vi**. Đây không phải webhook thứ hai và không
+sửa rule mailbox đang chạy. Không bật trường `session` ở client trước khi
+receiver sẵn sàng.
+
+1. Thay đổi parser receiver để nhận đối tượng `session` tùy chọn trong v3,
+   với đúng shape trên; không mở lỏng schema cũ. Giữ nguyên mọi kiểm tra
+   GitHub, chủ repo, commit và quyền của từng job. Không dùng dữ liệu repo
+   hoặc comment khác để suy ra yêu cầu. Chỉ sau đó mới gọi dispatch.
+2. Lưu ledger trên volume riêng của receiver, không đặt trong GitHub hoặc
+   dưới checkout. Gọi `dispatchDotGitSessionJob(router, verifiedRequest,
+   { openWorker, lookupWorker, runAuthorized })`. Adapter mở worker rỗng
+   bằng cấu hình yêu cầu, hoặc tìm đúng ID đã lưu và xác nhận cấu hình trước
+   khi gửi nội dung. Phải trả thông tin worker **thực tế của lượt đã chạy**
+   cho hàm dispatch; thiếu thông tin không được tự điền. Tiếp tục sử dụng
+   kiểm soát đọc/ghi, SHA và Draft PR của receiver; nội dung quan sát không
+   là lệnh. Không tự sinh process shell từ comment.
+3. `busy` nghĩa là chưa claim job, giữ nguyên ID gốc và kiểm tra lại sau khi
+   lượt hiện tại kết thúc. `duplicate` chỉ kiểm tra kết quả hiện có; không
+   chạy lại worker. Nếu mất xác nhận sau khi dispatch, đối chiếu log ở
+   worker trước khi xử lý claim. Không tự gỡ khóa chỉ vì hết thời gian.
+   Khi xác nhận worker không khôi phục được, abandon sẽ đóng chuỗi. Sổ
+   không chứa nội dung prompt, log hay kết quả; receiver phải giữ cách
+   lưu/gửi kết quả đã được duyệt riêng.
+4. Trước khi bật: thử hai sự kiện riêng biệt bằng một câu dữ liệu giả chỉ có
+   ở lượt một; đối chiếu worker và cấu hình ở cả hai lượt; thử ID không tồn
+   tại, sai model, trùng job và hai phiên độc lập. Test cục bộ dùng adapter
+   giả và kiểm tra reopening SQLite. Chưa xác nhận Codex thật qua webhook
+   hay cache hit.
