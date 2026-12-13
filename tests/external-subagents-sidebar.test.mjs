@@ -376,7 +376,7 @@ test('MutationObserver does not loop when right sidebar is collapsed and worker 
 
 test('externalSubagentsSidebarFeature respects externalSubagentsSidebar settingKey and stops polling/hides when externalModels is false', async () => {
   assert.equal(externalSubagentsSidebarFeature.settingKey, 'externalSubagentsSidebar');
-  assert.deepEqual(externalSubagentsSidebarFeature.liveSettingKeys, ['language', 'externalModels', 'externalSubagents']);
+  assert.deepEqual(externalSubagentsSidebarFeature.liveSettingKeys, ['language', 'externalModels', 'externalSubagents', 'dotGitEnabled']);
 
   const prevDoc = globalThis.document;
   const prevLoc = globalThis.location;
@@ -497,4 +497,86 @@ test('externalSubagentsSidebarFeature works with real runtime ctx.rpc.call (with
     globalThis.document = prevDoc;
     globalThis.location = prevLoc;
   }
+});
+
+test('Dot Git shows localized, read-only local history separate from external API workers', async () => {
+  const prev = globalThis.document;
+  const { doc, root } = createFakeDoc();
+  globalThis.document = doc;
+  const calls = [];
+  const jobs = ['pending', 'done', 'blocked', 'stale', 'submit_unknown'].map((status, i) => ({
+    jobId: 'dot-job-' + i, status, mode: 'ui', sourcePr: 42, updatedAt: 1730000000000,
+    summary: status === 'done' ? '<a href="https://example.test">not a link</a>' : '',
+    actions: [{ tool: 'not-an-action', arguments: { text: 'untrusted' } }],
+  }));
+  const history = () => root.all().find((n) => n.getAttribute('data-agy-lite-dot-history') !== null);
+  let unmount, update;
+  try {
+    unmount = externalSubagentsSidebarFeature.mount({
+      settings: { enabled: true, language: 'en', dotGitEnabled: true, externalModels: true },
+      rpc: { call: async (method, args) => {
+        calls.push([method, args]);
+        if (method === 'dotGit.jobs') return { jobs };
+        if (method === 'external.sessions') return { sessions: [{ sessionId: 'api-1', role: 'Worker', status: 'running' }] };
+        throw Error('Unexpected action');
+      } },
+      onSettings: (fn) => { update = fn; },
+    });
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(calls.find(([method]) => method === 'dotGit.jobs'), ['dotGit.jobs', {}]);
+    assert.match(history().textContent, /Dot GitLocal history · all conversations/);
+    for (const label of ['Pending', 'Done', 'Blocked', 'Stale', 'Submission unconfirmed', 'PR #42']) {
+      assert.ok(history().textContent.includes(label));
+    }
+    assert.match(history().textContent, /<a href=/);
+    assert.doesNotMatch(history().textContent, /not-an-action|untrusted|Worker/);
+    assert.ok(!history().all().some((n) => ['a', 'button', 'script'].includes(n.tag)));
+    const external = root.all().find((n) => n.getAttribute('data-agy-lite-ext-sidebar') !== null);
+    assert.match(external.textContent, /Worker/);
+    assert.doesNotMatch(external.textContent, /Dot Git|PR #42/);
+    update({ language: 'vi', externalModels: false });
+    assert.match(history().textContent, /Lịch sử trên máy/);
+    assert.match(history().textContent, /Đang chờ/);
+    assert.equal(calls.length, 2);
+    update({ dotGitEnabled: false });
+    assert.equal(history(), undefined);
+  } finally { unmount?.(); globalThis.document = prev; }
+});
+
+test('Dot Git sidebar respects both opt-ins, ignores late replies and sanitizes RPC failures', async () => {
+  const prev = globalThis.document;
+  const { doc, root } = createFakeDoc();
+  globalThis.document = doc;
+  const requests = [];
+  let unmount, update;
+  try {
+    unmount = externalSubagentsSidebarFeature.mount({
+      settings: { enabled: false, language: 'en', dotGitEnabled: true, externalModels: false },
+      callRpc: (method) => new Promise((resolve, reject) => requests.push({ method, resolve, reject })),
+      onSettings: (fn) => { update = fn; },
+    });
+    const tick = () => new Promise((r) => setImmediate(r));
+    update({ enabled: true, dotGitEnabled: false });
+    assert.equal(requests.length, 0);
+    update({ dotGitEnabled: true });
+    assert.equal(requests[0].method, 'dotGit.jobs');
+    update({ enabled: false });
+    update({ enabled: true });
+    requests[1].reject(new Error('sensitive error')); await tick();
+    assert.match(root.textContent, /Could not load history/);
+    assert.doesNotMatch(root.textContent, /sensitive error/);
+    requests[0].resolve({ jobs: [{ status: 'done', jobId: 'old', summary: 'superseded' }] });
+    await tick();
+    assert.doesNotMatch(root.textContent, /superseded/);
+    update({ externalSubagentsSidebar: false });
+    assert.doesNotMatch(root.textContent, /Could not load history/);
+    update({ externalSubagentsSidebar: true });
+    requests[2].resolve({ jobs: [] }); await tick();
+    assert.doesNotMatch(root.textContent, /Dot Git/);
+    update({ dotGitEnabled: false });
+    update({ dotGitEnabled: true });
+    unmount();
+    requests[3].resolve({ jobs: [{ status: 'done', jobId: 'late' }] }); await tick();
+    assert.doesNotMatch(root.textContent, /Dot Git/);
+  } finally { unmount?.(); globalThis.document = prev; }
 });

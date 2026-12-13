@@ -1,6 +1,6 @@
 // Right-sidebar section & live inspector drawer for External API Subagents (Agy Lite)
 import { el, svgEl, injectStyle } from '../core/dom.js';
-import { getLang, tr } from '../core/i18n.js';
+import { fmtDateTime, getLang, tr } from '../core/i18n.js';
 import { formatTokens } from '../core/format.js';
 import { currentConversationId } from '../core/conversation.js';
 
@@ -230,6 +230,18 @@ const CSS = `
 [${DRAWER_ATTR}] .agy-es-dtext { font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; padding: 10px 12px; border-radius: 10px; background: var(--secondary, rgba(128,128,128,0.08)); max-height: 240px; overflow-y: auto; }
 [${DRAWER_ATTR}] .agy-es-error { font-size: 13px; padding: 10px 12px; border-radius: 10px; color: var(--destructive, #ef4444); background: rgba(239,68,68,0.08); border: 1px solid color-mix(in srgb, var(--destructive, #ef4444) 25%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+[data-agy-lite-dot-history] {
+  min-width: 0;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border, rgba(128,128,128,0.16));
+  font-family: var(--agy-lite-font-family, var(--font-sans, inherit));
+}
+.agy-dot-jobs { max-height: min(30vh, 280px); overflow-y: auto; }
+.agy-dot-job { padding: 6px 0; }
+.agy-dot-job[data-status="blocked"] .agy-es-title { color: var(--destructive, #ef4444); }
+.agy-dot-job[data-status="stale"] .agy-es-title { color: var(--muted-foreground); }
+
 @keyframes agy-es-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.45; transform: scale(0.85); }
@@ -275,11 +287,98 @@ export function selectVisibleExternalWorkers(sessions, convId = '') {
   return [...running, ...sameConv, ...others].slice(0, 6);
 }
 
+// Dot Git stores no conversation or workspace ID. Keep its machine-wide history
+// separate from chat-scoped workers, their counters, and their action handlers.
+function createDotGitHistory(callRpc) {
+  let generation = 0;
+  let timer = null;
+  let section = null;
+  let signature = '';
+  let enabled = false;
+  let lang = 'vi';
+  let jobs = [];
+  let failed = false;
+
+  function render() {
+    const host = enabled && findRightSidebarContainer();
+    if (!host || (!jobs.length && !failed)) {
+      section?.remove();
+      section = null;
+      return;
+    }
+    const labels = {
+      submitting: tr(lang, 'Đang gửi', 'Submitting'),
+      submitted: tr(lang, 'Đã gửi', 'Submitted'),
+      submit_unknown: tr(lang, 'Chưa xác nhận gửi', 'Submission unconfirmed'),
+      pending: tr(lang, 'Đang chờ', 'Pending'),
+      done: tr(lang, 'Hoàn tất', 'Done'),
+      blocked: tr(lang, 'Bị chặn', 'Blocked'),
+      stale: tr(lang, 'Đã lỗi thời', 'Stale'),
+      disabled: tr(lang, 'Đã tắt', 'Disabled'),
+    };
+    // Never render actions, command payloads, or links from job results.
+    const rows = jobs.map(({ jobId, status, mode, sourcePr, summary, updatedAt }) => [
+      jobId, status, mode, sourcePr, typeof summary === 'string' ? summary : '', fmtDateTime(updatedAt),
+    ]);
+    const sig = JSON.stringify([lang, failed, rows]);
+    if (section?.parentNode === host && signature === sig) return;
+    const scroll = section?.querySelector('.agy-dot-jobs')?.scrollTop || 0;
+    const list = el('div', { class: 'agy-dot-jobs' }, rows.map(([id, status, mode, pr, summary, time]) => {
+      const title = [mode === 'ui' ? 'UI' : mode === 'tests' ? tr(lang, 'Kiểm thử', 'Tests') : 'Ping',
+        Number.isSafeInteger(pr) ? 'PR #' + pr : null, labels[status]].filter(Boolean).join(' · ');
+      return el('div', { class: 'agy-dot-job', 'data-agy-lite-dot-job': id, 'data-status': status },
+        el('div', { class: 'agy-es-title', title }, title),
+        el('div', { class: 'agy-es-sub', title: id }, [time, id.slice(0, 8)].filter(Boolean).join(' · ')),
+        summary ? el('div', { class: 'agy-es-sub', title: summary, dir: 'auto' }, summary) : null);
+    }));
+    const next = el('section', { 'data-agy-lite-dot-history': true, 'aria-label': 'Dot Git' },
+      el('div', { class: 'agy-es-title' }, 'Dot Git'),
+      el('div', { class: 'agy-es-sub' }, tr(lang, 'Lịch sử trên máy · mọi hội thoại', 'Local history · all conversations')),
+      failed ? el('div', { class: 'agy-es-sub' }, tr(lang, 'Không đọc được lịch sử.', 'Could not load history.')) : list);
+    if (section?.parentNode === host) host.replaceChild(next, section);
+    else { section?.remove(); host.append(next); }
+    section = next;
+    signature = sig;
+    list.scrollTop = scroll;
+  }
+
+  // Only read the local cache here. GitHub polling belongs to the MCP job.
+  async function refresh(seq) {
+    if (!enabled || generation !== seq) return;
+    if (findRightSidebarContainer()) {
+      let result;
+      try { result = await callRpc('dotGit.jobs', {}); } catch { /* Show a local, sanitized message. */ }
+      if (!enabled || generation !== seq) return;
+      failed = !Array.isArray(result?.jobs);
+      jobs = failed ? [] : result.jobs.filter((j) => typeof j?.jobId === 'string' && j.jobId).slice(0, 50);
+    }
+    render();
+    timer = setTimeout(() => void refresh(seq), IDLE_POLL_MS);
+    timer?.unref?.();
+  }
+
+  function update(settings) {
+    const active = settings.enabled === true && settings.dotGitEnabled === true && settings.externalSubagentsSidebar !== false;
+    lang = getLang(settings);
+    if (active === enabled) { if (active) render(); return; }
+    enabled = active;
+    generation++;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    jobs = [];
+    failed = false;
+    if (active) void refresh(generation);
+    else render();
+  }
+
+  return { update, dispose: () => update({}) };
+}
+
 export const externalSubagentsSidebarFeature = {
   id: 'external-subagents-sidebar',
   settingKey: 'externalSubagentsSidebar',
   requires: [],
-  liveSettingKeys: ['language', 'externalModels', 'externalSubagents'],
+  liveSettingKeys: ['language', 'externalModels', 'externalSubagents', 'dotGitEnabled'],
   mount(ctx) {
     const removeStyle = injectStyle('external-subagents-sidebar', CSS);
     const callRpc = (m, p) => (
@@ -288,6 +387,7 @@ export const externalSubagentsSidebarFeature = {
         : (typeof ctx.rpc === 'function' ? ctx.rpc(m, p) : ctx.rpc?.call?.(m, p))
     );
     let settings = { ...(ctx.settings || {}) };
+    const dotHistory = createDotGitHistory(callRpc);
     let sessions = [];
     let collapsed = false;
     let selectedId = '';
@@ -674,6 +774,7 @@ export const externalSubagentsSidebarFeature = {
 
     const onSettings = (next) => {
       settings = { ...settings, ...(next || {}) };
+      dotHistory.update(settings);
       render();
       if (settings.externalModels === false) {
         if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
@@ -684,11 +785,13 @@ export const externalSubagentsSidebarFeature = {
     if (typeof ctx.onSettings === 'function') ctx.onSettings(onSettings);
     const unsubSettings = ctx.onSettingsChange?.(onSettings);
 
+    dotHistory.update(settings);
     if (settings.externalModels !== false) void refresh();
     else render();
 
     return () => {
       destroyed = true;
+      dotHistory.dispose();
       if (pollTimer) clearTimeout(pollTimer);
       if (obsTimer) clearTimeout(obsTimer);
       obs?.disconnect?.();
