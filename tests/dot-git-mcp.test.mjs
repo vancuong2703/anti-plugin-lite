@@ -174,6 +174,122 @@ test('return path keeps typed actions display-only and ignores wrong actor, job 
   assert.deepEqual((await call(f.handler,'dot_git_subagent_result',{jobId:JOB,headSha:'9'.repeat(40)})).structuredContent,{provider:'dot-git-mcp',status:'stale',jobId:JOB});
 });
 
+test('wait defaults on and stages the 15/20/30/45-second polling intervals until done', async (t) => {
+  const { dir, jobsStore } = storeFixture(t);
+  const f = fixture({ jobsStore, comments:count => count >= 4 ? [reply()] : [] });
+  const done = (await call(f.handler,'dot_git_subagent_run',{mode:'summary'})).structuredContent;
+  assert.deepEqual(f.polls,[15_000,35_000,65_000,110_000]);
+  assert.equal(f.calls.filter(a=>a[0]==='--method').length,1);
+  assert.equal(done.status,'done');
+  assert.equal(done.commentId,19);
+  assert.equal(done.resultCommentId,23);
+  const restarted = fixture({ jobsStore:createDotGitJobsStore(dir), settings:{enabled:false,dotGitEnabled:true} });
+  const list = (await call(restarted.handler,'dot_git_list_jobs')).structuredContent;
+  assert.equal(restarted.calls.length,0);
+  assert.deepEqual(list.jobs,[{
+    jobId:JOB,mode:'summary',mailboxHeadSha:HEAD,status:'done',createdAt:1_000_000,updatedAt:1_110_000,
+    commentId:19,resultCommentId:23,summary:'Reviewed',actions:[{ tool:'ui.show_summary', arguments:{ text:'Reviewed' } }],
+  }]);
+});
+
+test('timeout is pending, bounds API lookups, and does not retry a declined lookup', async (t) => {
+  const { jobsStore } = storeFixture(t);
+  const lookupTimeouts = [];
+  const f = fixture({ jobsStore, extra:(args, { timeoutMs }, elapsed) => {
+    if (elapsed !== 0) lookupTimeouts.push(timeoutMs);
+  } });
+  const pending = (await call(f.handler,'dot_git_subagent_run',{mode:'summary',timeoutMs:36_000})).structuredContent;
+  assert.deepEqual(f.polls,[15_000,35_000]);
+  assert.equal(f.time(),36_000);
+  assert.deepEqual(lookupTimeouts,[20_000,20_000,20_000,1_000,1_000,1_000]);
+  assert.equal(pending.status,'pending');
+  assert.equal(pending.timedOut,true);
+  assert.equal(pending.jobId,JOB);
+  assert.equal(pending.headSha,HEAD);
+  assert.equal(jobsStore.get(JOB).status,'pending');
+
+  const failure = fixture({ comments:()=>{ throw Error('arbitrary stderr must not escape'); } });
+  const result = await call(failure.handler,'dot_git_subagent_run',{mode:'summary'});
+  assert.equal(result.structuredContent.status,'pending');
+  assert.equal(result.structuredContent.pollError,true);
+  assert.equal(result.content[0].text.includes('arbitrary stderr'),false);
+  assert.deepEqual(failure.polls,[15_000]);
+  assert.equal(failure.calls.filter(a=>a[0]==='--method').length,1);
+});
+
+test('stop quickly if either enable flag toggles during backoff, without API requests', async (t) => {
+  const { jobsStore } = storeFixture(t);
+  for (const key of ['enabled','dotGitEnabled']) {
+    const settings = { enabled:true, dotGitEnabled:true };
+    const f = fixture({ settings, jobsStore, delayUntil:time => {
+      if (time >= 27_000) settings[key] = false;
+    } });
+    const stopped = (await call(f.handler,'dot_git_subagent_run',{mode:'summary'})).structuredContent;
+    assert.deepEqual(f.polls,[15_000]);
+    assert.equal(f.time(),27_000);
+    assert.equal(stopped.status,'disabled');
+    assert.equal(stopped.enabled,false);
+    assert.equal(stopped.jobId,JOB);
+    assert.equal(jobsStore.get(JOB).status,'disabled');
+  }
+});
+
+test('blocked or stale is terminal; no further automatic API calls', async () => {
+  const blocked = fixture({ comments:[reply({status:'blocked'})] });
+  const answer = (await call(blocked.handler,'dot_git_subagent_run',{mode:'summary'})).structuredContent;
+  assert.equal(answer.status,'blocked');
+  assert.deepEqual(blocked.polls,[15_000]);
+  // A commit pushed to the mailbox while waiting must not match this job's head.
+  const mailboxPr = { ...mailbox, head:{ ...mailbox.head } };
+  const stale = fixture({ mailboxPr, delayUntil:time=>{
+    if (time >= 10_000) mailboxPr.head.sha = 'e'.repeat(40);
+  } });
+  assert.equal((await call(stale.handler,'dot_git_subagent_run',{mode:'summary'})).structuredContent.status,'stale');
+  assert.deepEqual(stale.polls,[]);
+  assert.equal(stale.calls.filter(a=>a[0]==='--method').length,1);
+});
+
+test('an uncertain POST is recorded once; restart can read its reply without re-posting', async (t) => {
+  const { dir, jobsStore } = storeFixture(t);
+  for (const apiPost of [
+    ()=>{ throw Error('synthetic potentially sensitive GH stderr'); },
+    ()=>({ id:19, user:{ login:'unexpected',id:2 } }),
+  ]) {
+    const f = fixture({ jobsStore, apiPost });
+    const result = await call(f.handler,'dot_git_subagent_run',{mode:'summary'});
+    assert.equal(result.structuredContent.status,'submit_unknown');
+    assert.equal(result.structuredContent.jobId,JOB);
+    assert.equal(result.structuredContent.headSha,HEAD);
+    assert.equal(result.content[0].text.includes('GH stderr'),false);
+    assert.equal(f.calls.filter(a=>a[0]==='--method').length,1);
+    assert.deepEqual(f.polls,[]);
+    assert.equal(jobsStore.get(JOB).status,'submit_unknown');
+  }
+  const after = fixture({ comments:[reply()], jobsStore:createDotGitJobsStore(dir) });
+  const recovered = await call(after.handler,'dot_git_subagent_result',{jobId:JOB,headSha:HEAD});
+  assert.equal(recovered.structuredContent.status,'done');
+  assert.ok(after.calls.every(a=>a[0]!=='--method'));
+  assert.equal(jobsStore.get(JOB).status,'done');
+});
+
+test('a pre-POST API or history error is not retried, and a local failure after POST still returns IDs', async () => {
+  const authFailure = fixture({ extra:args=>{
+    if (args[0] === '/user') throw Error('not authenticated');
+  } });
+  assert.equal((await call(authFailure.handler,'dot_git_subagent_run',{mode:'summary'})).isError,true);
+  assert.deepEqual(authFailure.calls,[['/repos/'+MAILBOX+'/pulls/1'],['/user']]);
+
+  const writesFailBefore = fixture({ jobsStore:{ put:()=>{ throw Error('history locked'); } } });
+  assert.equal((await call(writesFailBefore.handler,'dot_git_subagent_run',{mode:'summary'})).isError,true);
+  assert.ok(writesFailBefore.calls.every(a=>a[0]!=='--method'));
+
+  const writesFailAfter = fixture({ jobsStore:{ put:job=>{ if(job.status !== 'submitting') throw Error('no space'); } } });
+  const post = (await call(writesFailAfter.handler,'dot_git_subagent_run',{mode:'summary',wait:false})).structuredContent;
+  assert.equal(post.historySaved,false);
+  assert.equal(post.jobId,JOB);
+  assert.equal(writesFailAfter.calls.filter(a=>a[0]==='--method').length,1);
+});
+
 test('uses installed-style MCP config and exercises the real disabled stdio entrypoint', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'agy-dot-git-test-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));

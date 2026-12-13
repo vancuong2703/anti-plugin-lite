@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBridge, createHandler, encodeComment, parseResult } from '../scripts/dot-review-mcp.mjs';
+import { createBridge, createHandler, DotGitSubmitUnknownError, encodeComment, parseResult } from '../scripts/dot-review-mcp.mjs';
 
 const owner = 'vancuong2703';
 const repo = owner+'/anti-plugin-lite';
@@ -142,5 +142,37 @@ test('dot_result paginates beyond 100 comments, falls back to previous page, and
   assert.deepEqual(calls3.slice(1), [
     '/repos/' + repo + '/issues/3/comments?per_page=100&page=1',
     '/repos/' + repo + '/issues/3/comments?per_page=100&page=2',
+  ]);
+});
+
+test('review metadata is available immediately before the only POST even if the response is lost', async () => {
+  const mailbox = 'vancuong2703/dot-gpt-mailbox';
+  const actor = { login:owner,id:187089000 };
+  const sourceHeadSha = 'b'.repeat(40);
+  const calls = [];
+  const bridge = createBridge({
+    repository:mailbox, allowedPr:1, mailboxReviews:true, makeId:()=>id,
+    onSubmitting: meta => { calls.push(meta); },
+    api: async a => {
+      if (a[0] === '/repos/'+mailbox+'/pulls/1') {
+        const privateRepo = { full_name:mailbox,private:true };
+        return { ...pr,number:1,user:actor,head:{ sha,repo:privateRepo,ref:'mailbox/inbox' },base:{ repo:privateRepo,ref:'main' } };
+      }
+      if (a[0] === '/user') return actor;
+      if (a[0] === '/repos/'+repo+'/pulls/21') return { ...pr, number:21, user:actor, head:{ ...pr.head,sha:sourceHeadSha } };
+      calls.push(a);
+      throw Error('POST response unavailable');
+    },
+  });
+  await assert.rejects(bridge('dot_submit',{pr:1,mode:'ui',sourcePr:21}), err=>{
+    assert.ok(err instanceof DotGitSubmitUnknownError);
+    assert.deepEqual(err.job,{pr:1,jobId:id,headSha:sha,sourcePr:21,sourceHeadSha});
+    return true;
+  });
+  assert.deepEqual(calls,[
+    {pr:1,jobId:id,headSha:sha,sourcePr:21,sourceHeadSha},
+    ['--method','POST','/repos/'+mailbox+'/issues/1/comments','-f','body='+encodeComment('agy-dot-request/v2',{
+      job_id:id,head_sha:sha,mode:'ui',source_pr:21,source_head_sha:sourceHeadSha,
+    })],
   ]);
 });
