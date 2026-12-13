@@ -17,6 +17,16 @@
         }
       }
     },
+    "dot-git-mcp": {
+      "command": "node",
+      "args": ["./scripts/dot-git-mcp.mjs"],
+      "timeoutSeconds": 120,
+      "tools": {
+        "dot_git_status": { "eager": false },
+        "dot_git_subagent_run": { "eager": false },
+        "dot_git_subagent_result": { "eager": false }
+      }
+    },
     "fast": {
       "command": "node",
       "args": ["./scripts/fast-tools-mcp.mjs"],

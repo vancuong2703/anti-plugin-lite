@@ -24,6 +24,7 @@ test('defaults match spec', () => {
   assert.equal(DEFAULTS.cacheHitBadge, true);
   assert.equal(DEFAULTS.unreadBadge, true);
   assert.equal(DEFAULTS.completedGroup, true);
+  assert.equal(DEFAULTS.dotGitEnabled, false);
   assert.equal(DEFAULTS.externalSubagentsSidebar, true);
   assert.equal(DEFAULTS.quotaPollSeconds, 30);
   assert.equal(DEFAULTS.quota5hColor, '#22c55e');

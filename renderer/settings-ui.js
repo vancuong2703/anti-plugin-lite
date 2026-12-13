@@ -6,6 +6,7 @@ const GROUP_EN = {
   'Dữ liệu': 'Data',
   Agent: 'Agent',
   'Hội thoại': 'Conversations',
+  'Nhà cung cấp API': 'API Providers',
 };
 
 export function localizeGroup(group, lang = 'vi') {
@@ -23,6 +24,13 @@ export function localizeSetting(entry, lang = 'vi') {
 }
 
 export const SETTINGS_UI = [
+  {
+    group: 'Nhà cung cấp API', key: 'dotGitEnabled',
+    label: 'Dot Git · Nguồn đặc biệt', labelEn: 'Dot Git · Special source',
+    description: 'Giao việc cho Dot qua PR hộp thư GitHub riêng. Dùng GitHub CLI, không cần API key hay URL model.',
+    descriptionEn: 'Delegate to Dot through a private GitHub mailbox PR. Uses GitHub CLI, not a model API key or URL.',
+    kind: T,
+  },
   {
     group: 'Giao diện', key: 'language', label: 'Ngôn ngữ', labelEn: 'Language',
     description: 'Chuyển ngôn ngữ hiển thị giữa Tiếng Việt và English cho Agy Lite và giao diện Antigravity.',

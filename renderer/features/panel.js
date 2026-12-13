@@ -282,6 +282,7 @@ export function createPanelFeature() {
   return {
     id: 'panel',
     settingKey: null,
+    liveSettingKeys: ['dotGitEnabled'],
     requires: [],
     alwaysOn: true,
     mount(ctx) {
@@ -422,7 +423,7 @@ export function createPanelFeature() {
         const s = localizeSetting(raw, lang);
         const known = new Set(registry?.registeredKeys?.() ?? []);
         const on = !!settings.enabled;
-        const missing = s.key !== 'language' && !known.has(s.key);
+        const missing = !['language', 'dotGitEnabled'].includes(s.key) && !known.has(s.key);
         const dep = s.dependsOn && !settings[s.dependsOn];
         const off = !on || missing || dep;
         const ctl = (labelId, descId) => (s.kind === 'select'
@@ -591,6 +592,20 @@ export function createPanelFeature() {
       function providersBody() {
         const lang = L();
         const out = [];
+        const dotSetting = SETTINGS_UI.find((entry) => entry.key === 'dotGitEnabled');
+        out.push(el('div', {
+          class: 'agy-card bg-transparent rounded-xl border border-border p-3 flex flex-col gap-1',
+          'data-agy-lite-dot-git-source': true,
+        },
+          settingRow(dotSetting),
+          el('p', { class: 'px-2 text-xs text-muted-foreground' },
+            tr(lang,
+              'Dùng như subagent, không phải model chat trực tiếp. Đăng nhập GitHub CLI rồi gọi dot_git_status trong Antigravity để kiểm tra.',
+              'Use as a subagent, not a direct chat model. Sign in to GitHub CLI, then call dot_git_status in Antigravity to check.')),
+          el('p', { class: 'px-2 text-xs text-muted-foreground' },
+            tr(lang,
+              'Chỉ gửi mã việc, loại rà soát và tham chiếu PR. Không gửi mã nguồn, nội dung chat hoặc khóa API vào hộp thư.',
+              'Sends only the job ID, review preset, and PR reference. No source code, chat contents, or API keys go to the mailbox.'))));
         const addBtn = el('button', {
           type: 'button',
           class: C.btn,

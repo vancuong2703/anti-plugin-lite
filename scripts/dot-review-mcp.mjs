@@ -6,20 +6,24 @@ import { pathToFileURL } from 'node:url';
 import { attachStdioTransport } from '../lib/mcp-stdio.mjs';
 
 const execFileAsync = promisify(execFile);
-const REPO = 'vancuong2703/anti-plugin-lite';
-const OWNER = 'vancuong2703';
+export const REPO = 'vancuong2703/anti-plugin-lite';
+export const OWNER = 'vancuong2703';
+export const MAILBOX = OWNER + '/dot-gpt-mailbox';
+const OWNER_ID = 187089000;
 const REQ = 'agy-dot-request/v1';
+const REVIEW_REQ = 'agy-dot-request/v2';
 const RES = 'agy-dot-result/v1';
 const MODES = ['summary', 'ui', 'tests'];
 const PRESETS = new Map([['bridge-unit', 'Node: Dot bridge unit tests']]);
-const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-const exact = (x, keys) => isObject(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
-const shaValid = x => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x);
+export const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+export const exact = (x, keys) => isObject(x) && Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+export const SHA_PATTERN = '^[0-9a-f]{40}$';
+export const shaValid = x => typeof x === 'string' && /^[0-9a-f]{40}$/.test(x);
 const idValid = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
 const prValid = x => Number.isSafeInteger(x) && x > 0 && x <= 2147483647;
 const loginValid = x => typeof x === 'string' && /^(?:[a-z0-9-]{1,39})(?:\[bot\])?$/i.test(x);
 const argSchema = properties => ({ type:'object', properties, required:Object.keys(properties), additionalProperties:false });
-const prField = { type:'integer', minimum:1, maximum:2147483647 };
+export const prField = { type:'integer', minimum:1, maximum:2147483647 };
 
 export const TOOLS = [
   { name:'dot_submit', description:'After the user asks, publish one preset review request on the configured draft PR. Never send private data.',
@@ -28,7 +32,7 @@ export const TOOLS = [
     inputSchema:argSchema({ pr:prField, jobId:{type:'string'}, headSha:{type:'string'} }) },
 ];
 
-async function github(args) {
+export async function github(args) {
   try {
     const { stdout } = await execFileAsync('gh', ['api', '--hostname', 'github.com', ...args], {
       windowsHide:true, timeout:20_000, maxBuffer:2 * 1024 * 1024,
@@ -68,8 +72,9 @@ export function parseResult(comment, job, actors) {
 }
 
 export function createBridge({ api = github, repository = process.env.AGY_DOT_REVIEW_REPO || REPO, allowedPr = Number(process.env.AGY_DOT_REVIEW_PR),
-  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID } = {}) {
-  if (repository !== REPO && repository !== OWNER + '/dot-gpt-mailbox') throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
+  resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID, mailboxReviews = false } = {}) {
+  if (repository !== REPO && repository !== MAILBOX) throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
+  if (mailboxReviews && (repository !== MAILBOX || allowedPr !== 1 || resultActor !== OWNER)) throw Error('Dot Git reviews require the approved mailbox PR #1.');
   if (!prValid(allowedPr) || !loginValid(resultActor)) throw Error('Configure AGY_DOT_REVIEW_PR with the permitted draft PR number and verify AGY_DOT_RESULT_ACTOR.');
   const actors = new Set([resultActor]);
   const endpoint = '/repos/' + repository;
@@ -84,31 +89,69 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     if (repository !== REPO && (p.head.repo.private !== true || p.base.repo.private !== true)) {
       throw Error('The mailbox repository must stay private.');
     }
+    if (mailboxReviews && (p.user.id !== OWNER_ID || p.head.ref !== 'mailbox/inbox' || p.base.ref !== 'main')) {
+      throw Error('The mailbox owner or branches no longer match the approved pilot.');
+    }
     return p;
   }
 
+  async function checkedLogin() {
+    const me = await api(['/user']);
+    if (me?.login !== OWNER || (mailboxReviews && me?.id !== OWNER_ID)) throw Error('The active GitHub CLI login is not the configured owner.');
+  }
+
+  async function checkedReviewSource(sourcePr, sourceHeadSha) {
+    const p = await api(['/repos/' + REPO + '/pulls/' + sourcePr]);
+    if (p?.number !== sourcePr || p.state !== 'open' || p.user?.login !== OWNER || p.user?.id !== OWNER_ID ||
+        p.head?.repo?.full_name !== REPO || p.base?.repo?.full_name !== REPO || p.head?.sha !== sourceHeadSha) {
+      throw Error('Source must be an open PR from the configured owner in Agy Lite with the exact current head SHA and no forks.');
+    }
+  }
+
   return async function call(name, a) {
+    if (name === 'dot_status' && mailboxReviews && exact(a, [])) {
+      await checkedPr(allowedPr);
+      await checkedLogin();
+      return { status:'ready', pr:allowedPr };
+    }
     if (name === 'dot_submit') {
-      if (!exact(a,['pr','mode']) || !MODES.includes(a.mode)) throw Error('Use pr and an allowed mode.');
-      if (repository !== REPO && a.mode !== 'summary') throw Error('The empty mailbox pilot only accepts summary as a connectivity check.');
+      const review = mailboxReviews && (a?.mode === 'ui' || a?.mode === 'tests');
+      if (review) {
+        if (!exact(a,['pr','mode','sourcePr','sourceHeadSha']) || !prValid(a.sourcePr) || !shaValid(a.sourceHeadSha)) {
+          throw Error('Supply the Agy Lite source PR number and exact 40-character head SHA.');
+        }
+      } else {
+        if (!exact(a,['pr','mode']) || !MODES.includes(a.mode)) throw Error('Use pr and an allowed mode.');
+        if (repository !== REPO && a.mode !== 'summary') throw Error('The empty mailbox pilot only accepts summary as a connectivity check.');
+      }
       const p = await checkedPr(a.pr);
-      const me = await api(['/user']);
-      if (me?.login !== OWNER) throw Error('The active GitHub CLI login is not the configured owner.');
+      await checkedLogin();
+      if (review) await checkedReviewSource(a.sourcePr, a.sourceHeadSha);
       const jobId = makeId();
       if (!idValid(jobId)) throw Error('Invalid generated job ID.');
-      const body = encodeComment(REQ, { job_id:jobId, head_sha:p.head.sha, mode:a.mode });
+      const request = { job_id:jobId, head_sha:p.head.sha, mode:a.mode };
+      if (review) {
+        request.source_pr = a.sourcePr;
+        request.source_head_sha = a.sourceHeadSha;
+      }
+      const body = encodeComment(review ? REVIEW_REQ : REQ, request);
       const posted = await api(['--method','POST',endpoint+'/issues/'+a.pr+'/comments','-f','body='+body]);
-      if (!Number.isSafeInteger(posted?.id) || posted.user?.login !== OWNER) throw Error('Could not verify the request comment; check the PR before retrying.');
-      return { status:'submitted', pr:a.pr, jobId, headSha:p.head.sha, commentId:posted.id };
+      if (!Number.isSafeInteger(posted?.id) || posted.user?.login !== OWNER || (mailboxReviews && posted.user.id !== OWNER_ID)) throw Error('Could not verify the request comment; check the PR before retrying.');
+      return {
+        status:'submitted', pr:a.pr, jobId, headSha:p.head.sha, commentId:posted.id,
+        ...(review ? { sourcePr:a.sourcePr, sourceHeadSha:a.sourceHeadSha } : {}),
+      };
     }
     if (name !== 'dot_result' || !exact(a,['pr','jobId','headSha']) || !idValid(a.jobId) || !shaValid(a.headSha)) {
       throw Error('Use dot_result with pr, the returned jobId, and headSha.');
     }
     const p = await checkedPr(a.pr);
     if (p.head.sha !== a.headSha) return { status:'stale', jobId:a.jobId };
+    if (mailboxReviews) await checkedLogin();
     const comments = await api([endpoint+'/issues/'+a.pr+'/comments?per_page=100&sort=created&direction=desc']);
     if (!Array.isArray(comments)) throw Error('Invalid GitHub response.');
     for (const comment of comments) {
+      if (mailboxReviews && comment?.user?.id !== OWNER_ID) continue;
       const result = parseResult(comment, a, actors);
       if (result) return { jobId:a.jobId, commentId:comment.id, ...result };
     }
@@ -116,13 +159,15 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
   };
 }
 
-export function createHandler(call) {
-  return async ({id,method,params} = {}) => {
+export function createHandler(call, { tools = TOOLS, name = 'agy-lite-dot-review' } = {}) {
+  return async (message) => {
+    if (!isObject(message)) return;
+    const {id,method,params} = message;
     if (id === undefined) return;
     const reply = { jsonrpc:'2.0', id };
-    if (method === 'initialize') return { ...reply,result:{ protocolVersion:params?.protocolVersion || '2024-11-05', capabilities:{tools:{}}, serverInfo:{name:'agy-lite-dot-review',version:'0.1.0'} } };
+    if (method === 'initialize') return { ...reply,result:{ protocolVersion:params?.protocolVersion || '2024-11-05', capabilities:{tools:{}}, serverInfo:{name,version:'0.1.0'} } };
     if (method === 'ping') return {...reply,result:{}};
-    if (method === 'tools/list') return {...reply,result:{tools:TOOLS}};
+    if (method === 'tools/list') return {...reply,result:{tools}};
     if (method !== 'tools/call') return {...reply,error:{code:-32601,message:'Method not found'}};
     try {
       const result = await call(params?.name, params?.arguments);

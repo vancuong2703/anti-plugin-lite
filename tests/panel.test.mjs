@@ -731,6 +731,36 @@ test('providers page: lists providers, applies preset, tests, saves, and deletes
   } finally { m.un(); m.restore(); }
 });
 
+test('Dot Git is an opt-in special source and does not create an API provider or select a model', async () => {
+  const env = setup();
+  const calls = [];
+  let settings = { enabled: true, dotGitEnabled: false, externalDefaultModel: 'existing::model' };
+  const m = mountPanel(env, { settings, rpc: { call: async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'settings.set') settings = { ...settings, ...params.patch };
+    if (method === 'providers.list') return { providers: [], presets: [] };
+    return settings;
+  }}});
+  try {
+    find(env.body, '[data-agy-lite-entry]').click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'providers').click();
+    await tick();
+    const source = find(panel, '[data-agy-lite-dot-git-source]');
+    const sw = find(source, '[data-agy-lite-setting="dotGitEnabled"]');
+    assert.match(source.textContent, /Dot Git · Nguồn đặc biệt/);
+    assert.equal(sw.attrs['aria-checked'], 'false');
+    assert.equal('disabled' in sw.attrs, false);
+    assert.equal(find(source, '[data-agy-lite-provider-form]'), null);
+    sw.click();
+    await tick();
+    assert.equal(find(panel, '[data-agy-lite-setting="dotGitEnabled"]').attrs['aria-checked'], 'true');
+    assert.deepEqual(calls.find(([method]) => method === 'settings.set')[1], { patch: { dotGitEnabled: true } });
+    assert.equal(settings.externalDefaultModel, 'existing::model');
+    assert.equal(calls.some(([method]) => method === 'providers.upsert'), false);
+  } finally { m.un(); m.restore(); }
+});
+
 test('providers page toggles enabled/disabled per provider, switches default away, and hides disabled models in dropdown', async () => {
   const env = setup();
   const providers = [

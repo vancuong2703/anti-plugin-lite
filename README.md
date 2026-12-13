@@ -37,6 +37,7 @@ Lấy cảm hứng và chuyển thể chọn lọc từ `agy-powertools` (giấy
   - Tích hợp sẵn **Kiểm tra kết nối** và **Tải danh sách model (`/models`)**.
   - **Kiểu 1 — Trực tiếp bằng API key (0 tốn quota Antigravity)**: chuyển chế độ `Trực tiếp` ngay cạnh nút chọn model; tin nhắn được gửi thẳng tới API key ngoài qua ngăn **Chat API trực tiếp** với đầy đủ công cụ workspace (`list_dir`, `glob_files`, `search_files`, `read_file`, `edit_file`, `write_file`, `run_command` theo mức quyền đã chọn).
   - **Kiểu 2 — Orchestrator / Subagent ngoài qua MCP**: Antigravity đóng vai điều phối và giao việc sang model API ngoài qua MCP server `scripts/external-agent-mcp.mjs` (`external_list_workers`, `external_ask`, `external_worker_run`), cho phép đổi model subagent ngay trên thanh chat.
+- **Dot Git · Nguồn đặc biệt**: giao việc rà PR cho Dot qua MCP và hộp thư GitHub riêng, không cần API key. Mặc định tắt; xem [cách cài và dùng](docs/dot-git-subagent.md).
 - **Cấu hình Agent (`request-config`)**: cập nhật theo giai đoạn (`stageUpdates`), tìm kiếm & đọc song song (`efficientIO`), giới hạn context tự nén (`256K / 500K / 1M`).
 
 ### 4. Hội thoại & File
