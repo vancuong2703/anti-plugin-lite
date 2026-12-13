@@ -9,6 +9,8 @@ class N {
   get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text; }
   set textContent(v) { this.children = []; this._text = v; }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
+  focus() { document.activeElement = this; }
+  removeAttribute(k) { this.attrs.delete(k); }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   addEventListener(n, f) { this.l.set(n, f); }
   removeEventListener(n, f) { if (this.l.get(n) === f) this.l.delete(n); }
@@ -41,7 +43,7 @@ function setup({ settings = { tokenStats: true, subagentInfo: true }, rpc, summa
   globalThis.location = { pathname: '/c/abc' };
   globalThis.innerHeight = innerHeight;
   globalThis.innerWidth = innerWidth;
-  const item = new N('span'); item.setAttribute('data-agy-lite-item', 'context');
+  const item = new N('button'); item.setAttribute('data-agy-lite-item', 'context');
   const inner = new N('span'); item.append(inner);
   const outside = new N('div');
   const calls = [];
@@ -100,6 +102,28 @@ test('opens with totals and subagents; toggles, outside click, Esc close', async
   t.fire('click', { target: t.item });
   t.fire('keydown', { key: 'Escape' });
   assert.equal(t.pop(), undefined);
+});
+
+test('keyboard activation announces expanded context, Escape restores focus without stealing it from the editor', async () => {
+  const t = setup({ rpc: okRpc, summaries: subs });
+  try {
+    t.fire('click', { target: t.item, detail: 0 });
+    await t.flush();
+    assert.equal(document.activeElement, t.pop());
+    assert.equal(t.pop().getAttribute('role'), 'region');
+    assert.equal(t.pop().getAttribute('aria-label'), 'Chi tiết ngữ cảnh');
+    assert.equal(t.item.getAttribute('aria-controls'), t.pop().getAttribute('id'));
+    assert.equal(t.item.getAttribute('aria-expanded'), 'true');
+    t.fire('keydown', { key: 'Escape' });
+    assert.equal(document.activeElement, t.item);
+    assert.equal(t.item.getAttribute('aria-expanded'), 'false');
+    assert.equal(t.item.getAttribute('aria-controls'), null);
+    t.fire('click', { target: t.item, detail: 1 });
+    assert.equal(document.activeElement, t.item);
+    t.outside.focus();
+    t.fire('keydown', { key: 'Escape' });
+    assert.equal(document.activeElement, t.outside);
+  } finally { t.un(); }
 });
 
 test('no subagents message; subagentInfo off hides section', async () => {
@@ -375,6 +399,7 @@ test('sorts subagents by recency, collapses to 3 by default, expands into scroll
   // Expand native subagents via document click: popover must stay open!
   const nativeBtn = p.all().find((n) => n.getAttribute('data-agy-lite-toggle') === 'subagents');
   assert.ok(nativeBtn);
+  assert.equal(nativeBtn.getAttribute('aria-expanded'), 'false');
   t.fire('click', { target: nativeBtn });
   assert.ok(t.pop());
   const scrollBox = t.pop().all().find((n) => n.getAttribute('data-agy-lite-scroll-box') === 'subagents');
@@ -388,6 +413,7 @@ test('sorts subagents by recency, collapses to 3 by default, expands into scroll
 
   // Collapse native back
   const collapseBtn = t.pop().all().find((n) => n.getAttribute('data-agy-lite-toggle') === 'subagents');
+  assert.equal(collapseBtn.getAttribute('aria-expanded'), 'true');
   t.fire('click', { target: collapseBtn });
   assert.ok(t.pop());
   assert.equal(t.pop().all().find((n) => n.getAttribute('data-agy-lite-scroll-box') === 'subagents'), undefined);

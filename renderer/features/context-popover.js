@@ -246,6 +246,8 @@ export const contextPopoverFeature = {
 
     function close() {
       seq++;
+      anchorEl?.setAttribute('aria-expanded', 'false');
+      anchorEl?.removeAttribute?.('aria-controls');
       resizeTarget?.removeEventListener?.('resize', position);
       resizeTarget = null;
       loadedData = null;
@@ -294,7 +296,9 @@ export const contextPopoverFeature = {
       ev?.stopPropagation?.();
       if (kind === 'subagents') expandedNative = !expandedNative;
       else if (kind === 'external-subagents') expandedExternal = !expandedExternal;
+      const hadFocus = pop.contains?.(document.activeElement);
       renderLoaded();
+      if (hadFocus) pop.querySelector?.(`[data-agy-lite-toggle="${kind}"]`)?.focus?.({ preventScroll: true });
       return true;
     }
 
@@ -303,6 +307,7 @@ export const contextPopoverFeature = {
       btn.type = 'button';
       btn.setAttribute('type', 'button');
       btn.setAttribute('data-agy-lite-toggle', toggleKind);
+      btn.setAttribute('aria-expanded', String(toggleKind === 'subagents' ? expandedNative : expandedExternal));
       btn.addEventListener?.('click', (ev) => {
         handleToggle(toggleKind, ev);
       });
@@ -486,17 +491,24 @@ export const contextPopoverFeature = {
       }
     }
 
-    function open(target) {
+    function open(target, fromKeyboard) {
       expandedNative = false;
       expandedExternal = false;
       loadedData = null;
       pop = node('div', POPOVER_CLASS);
       pop.setAttribute('data-agy-lite-popover', 'context');
+      pop.setAttribute('id', 'agy-lite-context-details');
+      pop.setAttribute('role', 'region');
+      pop.setAttribute('aria-label', tx('Chi tiết ngữ cảnh', 'Context details'));
+      pop.setAttribute('tabindex', '-1');
       anchorEl = target;
+      anchorEl.setAttribute('aria-expanded', 'true');
+      anchorEl.setAttribute('aria-controls', 'agy-lite-context-details');
       resizeTarget = globalThis.window ?? globalThis;
       resizeTarget?.addEventListener?.('resize', position);
       document.body.append(pop);
       load();
+      if (fromKeyboard) pop.focus?.({ preventScroll: true });
     }
 
     function findToggleKind(t) {
@@ -511,7 +523,11 @@ export const contextPopoverFeature = {
       const t = ev.target;
       const item = t?.closest?.(ITEM_SEL) ?? null;
       if (item) {
-        if (pop) close(); else open(item);
+        if (pop && anchorEl === item) close();
+        else {
+          if (pop) close();
+          open(item, ev.detail === 0);
+        }
         return;
       }
       if (!pop) return;
@@ -523,7 +539,11 @@ export const contextPopoverFeature = {
       if (toggleKind) handleToggle(toggleKind, ev);
     }
     function onKey(ev) {
-      if (ev.key === 'Escape' && pop) close();
+      if (ev.key !== 'Escape' || !pop) return;
+      const target = anchorEl;
+      const restore = pop.contains?.(document.activeElement);
+      close();
+      if (restore) target?.focus?.({ preventScroll: true });
     }
 
     document.addEventListener('click', onClick, true);

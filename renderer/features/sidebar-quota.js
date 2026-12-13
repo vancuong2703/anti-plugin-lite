@@ -60,6 +60,7 @@ export function buildSidebarQuotaCss({ quota5hColor, quotaWeekColor } = {}) {
 [data-agy-lite-popover="quota"] .agy-lite-track{stroke:var(--muted-foreground,currentColor);opacity:.4}
 [data-agy-lite-popover="quota"] .agy-lite-spin{animation:agy-lite-spin .9s linear infinite}
 @keyframes agy-lite-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){[data-agy-lite-popover="quota"] .agy-lite-spin{animation:none}}
 `;
 }
 
@@ -361,15 +362,27 @@ export const sidebarQuotaFeature = {
       if (rec?.shouldSwitch && rec.recommended) {
         const c = rec.recommended;
         const copyTxt = tr(lang, 'Chép', 'Copy');
+        let resetCopy;
         const copyBtn = el('button', {
           type: 'button',
           'data-agy-lite-popover-copy': c.email,
           class: 'inline-flex items-center h-6 px-2 rounded-md text-xs font-medium bg-secondary text-foreground hover:opacity-90 cursor-pointer border-none shrink-0',
-          onclick: (ev) => {
+          'aria-live': 'polite',
+          onclick: async (ev) => {
             ev?.stopPropagation?.();
-            try { void globalThis.navigator?.clipboard?.writeText?.(c.email); } catch { /* ignore */ }
-            copyBtn.textContent = tr(lang, 'Đã chép', 'Copied');
-            setTimeout(() => { copyBtn.textContent = copyTxt; }, 1500);
+            if (copyBtn.disabled) return;
+            clearTimeout(resetCopy);
+            copyBtn.disabled = true;
+            copyBtn.textContent = tr(lang, 'Đang chép…', 'Copying…');
+            try {
+              await globalThis.navigator.clipboard.writeText(c.email);
+              copyBtn.textContent = tr(lang, 'Đã chép', 'Copied');
+            } catch {
+              copyBtn.textContent = tr(lang, 'Lỗi sao chép', 'Copy failed');
+            } finally {
+              copyBtn.disabled = false;
+            }
+            resetCopy = setTimeout(() => { copyBtn.textContent = copyTxt; }, 1500);
           },
         }, copyTxt);
         const gainTxt = rec.gainPercent != null ? ` (+${rec.gainPercent}%)` : '';

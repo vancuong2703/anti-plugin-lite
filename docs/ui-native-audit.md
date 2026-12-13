@@ -12,6 +12,8 @@ Phạm vi: GPT‑6.3 Astra rà tĩnh 48 file renderer, 24 feature đã đăng k�
 | Hàng hai dòng thông số, nút Stop lồng trong nút giả và bộ đếm lấy từ tối đa sáu mục. | Một dòng như native, thông số vào inspector, nút Stop độc lập và truy cập bằng bàn phím, bộ đếm toàn bộ và Xem tất cả có thể thu gọn. |
 | Inspector có bốn ô xám đậm, output thô và bấm Escape không trả focus ổn định. | Thông số thành dải gọn, output hỗ trợ đoạn/list/code giới hạn bằng text node, không render link/HTML; mở/đóng và cập nhật giữ focus khi có thể. |
 
+Ngoài Overview, nhánh này đồng bộ font khung nhập, giảm việc chỉ số lấn nút gửi, cho mở chi tiết context bằng bàn phím và trả focus khi đóng. Quota chỉ báo sao chép thành công sau khi clipboard xác nhận; spinner quota cũng tôn trọng giảm chuyển động. Các thay đổi này được kiểm tra qua fixture Chromium ở 360, 420, 540 và 820 px, không phải Antigravity Windows thật.
+
 ## Ưu tiên tiếp theo sau rà tĩnh
 
 1. **P1 · Bàn phím ở Settings và tìm kiếm:** kiểm tra lại tất cả trường hợp phím lên/xuống, focus vào/thoát hộp thoại, và khả năng điều hướng kết quả tìm kiếm. Điểm vào: `renderer/core/select.js`, modal `panel.js`, `search-enhancer.js`.

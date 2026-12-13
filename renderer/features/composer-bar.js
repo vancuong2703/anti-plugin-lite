@@ -13,10 +13,13 @@ const safeColor = (v) => (typeof v === 'string' && HEX_RE.test(v) ? v : DEFAULT_
 
 export function buildCss({ contextColor } = {}) {
   const cCtx = safeColor(contextColor);
+  // Wrap lower-priority metrics out of the single visible line before crowding the send button.
   return `
-[data-agy-lite-root="composer-bar"]{display:inline-flex;flex:none;align-items:center;gap:10px;margin-inline:8px;font-family:var(--font-sans,var(--agy-lite-font-family,inherit));font-size:var(--text-sm,12px);font-weight:var(--font-weight-medium,500);line-height:var(--text-sm--line-height,1.333);font-variant-numeric:tabular-nums;color:var(--secondary-foreground,var(--foreground,#27272a));white-space:nowrap}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:5px}
-[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]{cursor:pointer;transition:color 120ms ease}
+[data-agy-lite-root="composer-bar"]{display:inline-flex;flex:0 1 auto;flex-wrap:wrap;align-content:flex-start;min-width:0;--agy-meter-h:max(24px,1.5em);max-height:var(--agy-meter-h);overflow:hidden;align-items:center;gap:10px;margin-inline:8px;font-family:var(--agy-lite-font-family,var(--font-sans,inherit));font-size:var(--text-sm,12px);font-weight:var(--font-weight-normal,400);line-height:var(--text-sm--line-height,1.333);font-variant-numeric:tabular-nums;color:var(--secondary-foreground,var(--foreground,#27272a));white-space:nowrap}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item]{display:inline-flex;align-items:center;gap:5px;height:var(--agy-meter-h);min-width:0}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item] > span{overflow:hidden;text-overflow:ellipsis}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]{flex:0 1 auto;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;font:inherit;font-variant-numeric:tabular-nums;letter-spacing:inherit;cursor:pointer;transition:color 120ms ease}
+[data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]:focus-visible{outline:2px solid var(--ring,currentColor);outline-offset:-2px}
 [data-agy-lite-root="composer-bar"] [data-agy-lite-item="context"]:hover{color:var(--foreground,inherit)}
 [data-agy-lite-root="composer-bar"] svg{width:16px;height:16px;flex-shrink:0;transform:rotate(-90deg)}
 [data-agy-lite-root="composer-bar"] .agy-lite-track{stroke:var(--muted-foreground,currentColor);opacity:.4}
@@ -30,6 +33,7 @@ export const CSS = buildCss();
 function makeRing() {
   const svg = document.createElementNS(SVGNS, 'svg');
   svg.setAttribute('class', 'agy-lite-ring');
+  svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('viewBox', '0 0 32 32');
   svg.setAttribute('shape-rendering', 'geometricPrecision');
   for (const cls of ['agy-lite-track', 'agy-lite-arc']) {
@@ -81,10 +85,19 @@ export const composerBarFeature = {
     const nodes = new Map(); // kind -> {wrap, arc, text, percent, tip, label}
 
     function rebuild(items) {
-      nodes.clear();
-      root.textContent = '';
+      // Keep the context trigger mounted when speed/cache samples arrive or disappear.
+      for (const [kind, n] of nodes) {
+        if (kind === 'context' && items[0]?.kind === kind) continue;
+        n.wrap.remove();
+        nodes.delete(kind);
+      }
       for (const it of items) {
-        const wrap = document.createElement('span');
+        if (nodes.has(it.kind)) continue;
+        const wrap = document.createElement(it.kind === 'context' ? 'button' : 'span');
+        if (it.kind === 'context') {
+          wrap.setAttribute('type', 'button');
+          wrap.setAttribute('aria-expanded', 'false');
+        }
         wrap.setAttribute('data-agy-lite-item', it.kind);
         const n = { wrap, arc: null, text: document.createElement('span'), percent: undefined, tip: undefined, label: undefined };
         if (it.kind === 'context' || it.kind === 'cacheHit') {
@@ -104,7 +117,11 @@ export const composerBarFeature = {
       if (k !== kinds) { kinds = k; rebuild(items); }
       for (const it of items) {
         const n = nodes.get(it.kind);
-        if (n.label !== it.text) { n.label = it.text; n.text.textContent = it.text; }
+        if (n.label !== it.text) {
+          n.label = it.text;
+          n.text.textContent = it.text;
+          if (it.kind === 'context') n.wrap.setAttribute('aria-label', (lang === 'en' ? 'Context ' : 'Ngữ cảnh ') + it.text);
+        }
         if (n.tip !== it.tooltip) { n.tip = it.tooltip; n.wrap.setAttribute('title', it.tooltip); }
         if (n.arc && n.percent !== it.percent) {
           n.percent = it.percent;

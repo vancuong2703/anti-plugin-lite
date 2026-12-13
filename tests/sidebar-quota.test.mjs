@@ -141,6 +141,7 @@ test('buildSidebarQuotaCss and contract fields', () => {
   assert.match(defCss, /grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
   assert.match(defCss, /margin:0 0 4px/);
   assert.match(defCss, /background:transparent/);
+  assert.match(defCss, /@media \(prefers-reduced-motion: reduce\).*\.agy-lite-spin\{animation:none\}/);
   assert.match(defCss, /width:38px;height:38px/);
   assert.match(defCss, /quota5h.*#22c55e/);
   assert.match(defCss, /quotaWeek.*#22c55e/);
@@ -365,7 +366,7 @@ test('sidebarQuotaFeature displays switch hint and popover recommendation when a
     globalResets: [],
   };
 
-  async function runCase(accountSwitchRecommend) {
+  async function runCase(accountSwitchRecommend, checkCopy) {
     const head = fakeNode('head');
     const body = fakeNode('body');
     const sidebar = fakeNode('nav');
@@ -407,14 +408,47 @@ test('sidebarQuotaFeature displays switch hint and popover recommendation when a
       docListeners.get('click')({ target: q5h });
       const pop = body.children.find((n) => n.attrs['data-agy-lite-popover'] === 'quota');
       const popRec = pop ? (findAll(pop).find((n) => 'data-agy-lite-popover-recommend' in n.attrs) || null) : null;
-      un();
-      return { hint, popRec };
+      try {
+        if (checkCopy) await checkCopy(findAll(popRec).find((n) => 'data-agy-lite-popover-copy' in n.attrs));
+        return { hint, popRec };
+      } finally { un(); }
     } finally {
       globalThis.document = savedDoc;
     }
   }
 
-  const onRes = await runCase(true);
+  const onRes = await runCase(true, async (btn) => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const nav = {};
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: nav });
+    try {
+      const click = () => btn.listeners.click[0]({ stopPropagation() {} });
+      await click();
+      assert.equal(btn.textContent, 'Lỗi sao chép'); // no clipboard
+      nav.clipboard = { writeText: async () => { throw new Error('denied'); } };
+      await click();
+      assert.equal(btn.textContent, 'Lỗi sao chép');
+      assert.equal(btn.disabled, false);
+      const writes = [];
+      let finish;
+      nav.clipboard.writeText = (email) => {
+        writes.push(email);
+        return new Promise((resolve) => { finish = resolve; });
+      };
+      const pending = click();
+      assert.equal(btn.disabled, true);
+      assert.equal(btn.textContent, 'Đang chép…');
+      await click();
+      assert.deepEqual(writes, ['ready@gmail.com']);
+      finish();
+      await pending;
+      assert.equal(btn.disabled, false);
+      assert.equal(btn.textContent, 'Đã chép');
+    } finally {
+      if (saved) Object.defineProperty(globalThis, 'navigator', saved);
+      else delete globalThis.navigator;
+    }
+  });
   assert.equal(onRes.hint?.attrs['data-agy-lite-switch-hint'], 'ready@gmail.com');
   assert.equal(onRes.popRec?.attrs['data-agy-lite-popover-recommend'], 'ready@gmail.com');
 
