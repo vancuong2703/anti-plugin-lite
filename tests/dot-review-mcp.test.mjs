@@ -69,3 +69,16 @@ test('MCP lists both calls and returns structured content', async () => {
   const res=await call({id:2,method:'tools/call',params:{name:'dot_result',arguments:job}});
   assert.deepEqual(res.result.structuredContent,{status:'pending'});
 });
+
+test('private mailbox accepts a ping but not PR file review or an arbitrary repo', async () => {
+  const mailbox = 'vancuong2703/dot-mailbox';
+  const bridge = createBridge({ repository:mailbox, allowedPr:3, makeId:()=>id, api: async a=>{
+    if (a[0]==='/user') return {login:owner};
+    if (a[0]==='/repos/'+mailbox+'/pulls/3') return {...pr,head:{sha,repo:{full_name:mailbox}},base:{repo:{full_name:mailbox}}};
+    assert.equal(a[2],'/repos/'+mailbox+'/issues/3/comments');
+    return {id:42,user:{login:owner}};
+  }});
+  await assert.rejects(bridge('dot_submit',{pr:3,mode:'tests'}),/only accepts summary/);
+  assert.equal((await bridge('dot_submit',{pr:3,mode:'summary'})).commentId,42);
+  assert.throws(()=>createBridge({repository:'someone/unknown',allowedPr:3}),/approved dot-mailbox/);
+});

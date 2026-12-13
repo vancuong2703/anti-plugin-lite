@@ -29,3 +29,11 @@ Bridge MCP cục bộ dùng `gh` để gửi một yêu cầu rà soát lên PR 
 - Tắt tác vụ GitHub và xóa mục cấu hình MCP để ngừng dùng. Giữ file cấu hình có thể xem lại; không đặt token vào PR hoặc lên Git.
 
 Kiểm thử: `node --test tests/dot-review-mcp.test.mjs`.
+
+## Hộp thư riêng không chứa mã dự án
+
+Checkout nhánh `feat/dot-mailbox` trước khi cài chế độ này.
+
+Tạo repo private `vancuong2703/dot-mailbox` với README rỗng hoặc một dòng mô tả. Tạo một nhánh có thay đổi placeholder và mở PR nháp `[dot-review] Mailbox`; giữ PR mở, không merge. Cấp ChatGPT Codex Connector quyền riêng cho repo này.
+
+Thêm `"AGY_DOT_REVIEW_REPO": "vancuong2703/dot-mailbox"` vào `env` ở ví dụ trên, đặt số PR đúng và thiết lập trigger GitHub riêng chỉ cho PR hộp thư. Đừng bật trigger với cả repo hoặc tùy ý theo input. Bản thử repo hộp thư chỉ nhận `mode: "summary"` như ping: comment dùng ID, SHA của placeholder và preset. Không có nội dung dự án. Khi cần Dot rà mã nguồn thật, phải chọn riêng repo/commit được phép đọc, không upload dữ liệu qua PR hộp thư.
