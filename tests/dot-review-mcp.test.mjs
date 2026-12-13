@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createBridge, createHandler, encodeComment, parseResult } from '../scripts/dot-review-mcp.mjs';
+
+const owner = 'vancuong2703';
+const repo = owner+'/anti-plugin-lite';
+const sha = 'a'.repeat(40);
+const id = 'b9b45a31-c9f4-4536-ab8f-2054a33e249f';
+const job = {pr:3, jobId:id, headSha:sha};
+const pr = {number:3, state:'open', draft:true, title:'[dot-review] Sandbox', user:{login:owner},
+  head:{sha, repo:{full_name:repo}},base:{repo:{full_name:repo}}};
+const output = {job_id:id, head_sha:sha, status:'done', summary:'Review complete', actions:[{type:'show_summary'},{type:'offer_test',preset:'bridge-unit'}]};
+const result = (value=output, login='trusted-bot[bot]') => ({id:81,user:{login},body:encodeComment('agy-dot-result/v1',value)});
+const actors = new Set(['trusted-bot[bot]']);
+
+test('maps approved result shapes to display-only actions and nothing executable', () => {
+  const x = parseResult(result(),job,actors);
+  assert.deepEqual(x.actions,[{tool:'ui.show_summary',arguments:{text:'Review complete'}},{
+    tool:'ui.offer_test',arguments:{preset:'bridge-unit',label:'Node: Dot bridge unit tests'},requiresConfirmation:true,
+  }]);
+  const bad = [
+    { ...output, head_sha:'c'.repeat(40) },
+    { ...output, job_id:'other' },
+    { ...output, actions:[{type:'offer_test',preset:'unknown'}] },
+    { ...output, actions:[{type:'offer_test',preset:'bridge-unit',cwd:'/elsewhere'}] },
+    { ...output, actions:[{type:'run_command'}] },
+    { ...output, actions:[{type:'show_summary',url:'https://example.invalid'}] },
+  ];
+  for (const x of bad) assert.equal(parseResult(result(x),job,actors),null);
+  assert.equal(parseResult(result(output,'someone-else'),job,actors),null);
+});
+
+test('submit binds the job to the approved draft PR head; result ignores untrusted comments', async () => {
+  const calls = [];
+  const api = async a => {
+    calls.push(a);
+    if (a[0].endsWith('/pulls/3')) return pr;
+    if (a[0] === '/user') return {login:owner};
+    if (a[0] === '--method') return {id:44,user:{login:owner}};
+    return [result(output,'stranger'),result()];
+  };
+  const bridge=createBridge({api,allowedPr:3,resultActor:'trusted-bot[bot]',makeId:()=>id});
+  assert.deepEqual(await bridge('dot_submit',{pr:3,mode:'ui'}),{status:'submitted',...job,commentId:44});
+  assert.equal(calls[2].at(-1),'body='+encodeComment('agy-dot-request/v1',{job_id:id,head_sha:sha,mode:'ui'}));
+  assert.equal((await bridge('dot_result',job)).commentId,81);
+  const count=calls.length;
+  await assert.rejects(bridge('dot_submit',{pr:4,mode:'ui'}),/Only the configured PR/);
+  await assert.rejects(bridge('dot_submit',{pr:3,mode:'ui',prompt:'anything'}),/allowed mode/);
+  assert.equal(calls.length,count);
+});
+
+test('head changes produce stale and closed/fork PRs are rejected before any write', async () => {
+  const head={...pr.head,sha:'c'.repeat(40)};
+  const bridge=createBridge({allowedPr:3,api:async()=>({...pr,head})});
+  assert.deepEqual(await bridge('dot_result',job), {status:'stale',jobId:id});
+  for(const incoming of [{...pr,state:'closed'},{...pr,head:{...head,repo:{full_name:'someone/fork'}}}]){
+    const rejectBridge=createBridge({allowedPr:3,api:async a=>{
+      assert.ok(a[0].endsWith('/pulls/3'));
+      return incoming;
+    }});
+    await assert.rejects(rejectBridge('dot_submit',{pr:3,mode:'tests'}),/open draft/);
+  }
+});
+
+test('MCP lists both calls and returns structured content', async () => {
+  const call=createHandler(async()=>({status:'pending'}));
+  const { result:{tools} }=await call({id:1,method:'tools/list'});
+  assert.deepEqual(tools.map(t=>t.name),['dot_submit','dot_result']);
+  const res=await call({id:2,method:'tools/call',params:{name:'dot_result',arguments:job}});
+  assert.deepEqual(res.result.structuredContent,{status:'pending'});
+});
