@@ -69,7 +69,7 @@ export function parseResult(comment, job, actors) {
 
 export function createBridge({ api = github, repository = process.env.AGY_DOT_REVIEW_REPO || REPO, allowedPr = Number(process.env.AGY_DOT_REVIEW_PR),
   resultActor = process.env.AGY_DOT_RESULT_ACTOR || OWNER, makeId = randomUUID } = {}) {
-  if (repository !== REPO && repository !== OWNER + '/dot-mailbox') throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
+  if (repository !== REPO && repository !== OWNER + '/dot-gpt-mailbox') throw Error('Only the Agy Lite pilot and the approved dot-mailbox repository are allowed.');
   if (!prValid(allowedPr) || !loginValid(resultActor)) throw Error('Configure AGY_DOT_REVIEW_PR with the permitted draft PR number and verify AGY_DOT_RESULT_ACTOR.');
   const actors = new Set([resultActor]);
   const endpoint = '/repos/' + repository;
@@ -80,6 +80,9 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     if (p?.number !== pr || p.state !== 'open' || p.draft !== true || p.user?.login !== OWNER ||
         !p.title?.startsWith('[dot-review] ') || p.head?.repo?.full_name !== repository || p.base?.repo?.full_name !== repository || !shaValid(p.head?.sha)) {
       throw Error('Expected an open draft [dot-review] PR from the repository owner, with both branches in the configured repository.');
+    }
+    if (repository !== REPO && (p.head.repo.private !== true || p.base.repo.private !== true)) {
+      throw Error('The mailbox repository must stay private.');
     }
     return p;
   }

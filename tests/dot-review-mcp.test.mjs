@@ -71,14 +71,16 @@ test('MCP lists both calls and returns structured content', async () => {
 });
 
 test('private mailbox accepts a ping but not PR file review or an arbitrary repo', async () => {
-  const mailbox = 'vancuong2703/dot-mailbox';
+  const mailbox = 'vancuong2703/dot-gpt-mailbox';
   const bridge = createBridge({ repository:mailbox, allowedPr:3, makeId:()=>id, api: async a=>{
     if (a[0]==='/user') return {login:owner};
-    if (a[0]==='/repos/'+mailbox+'/pulls/3') return {...pr,head:{sha,repo:{full_name:mailbox}},base:{repo:{full_name:mailbox}}};
+    if (a[0]==='/repos/'+mailbox+'/pulls/3') return {...pr,head:{sha,repo:{full_name:mailbox,private:true}},base:{repo:{full_name:mailbox,private:true}}};
     assert.equal(a[2],'/repos/'+mailbox+'/issues/3/comments');
     return {id:42,user:{login:owner}};
   }});
   await assert.rejects(bridge('dot_submit',{pr:3,mode:'tests'}),/only accepts summary/);
   assert.equal((await bridge('dot_submit',{pr:3,mode:'summary'})).commentId,42);
   assert.throws(()=>createBridge({repository:'someone/unknown',allowedPr:3}),/approved dot-mailbox/);
+  const publicBridge = createBridge({repository:mailbox,allowedPr:3,api:async()=>({...pr,head:{sha,repo:{full_name:mailbox,private:false}},base:{repo:{full_name:mailbox,private:false}}})});
+  await assert.rejects(publicBridge('dot_submit',{pr:3,mode:'summary'}),/must stay private/);
 });

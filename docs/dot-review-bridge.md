@@ -34,6 +34,6 @@ Kiểm thử: `node --test tests/dot-review-mcp.test.mjs`.
 
 Checkout nhánh `feat/dot-mailbox` trước khi cài chế độ này.
 
-Tạo repo private `vancuong2703/dot-mailbox` với README rỗng hoặc một dòng mô tả. Tạo một nhánh có thay đổi placeholder và mở PR nháp `[dot-review] Mailbox`; giữ PR mở, không merge. Cấp ChatGPT Codex Connector quyền riêng cho repo này.
+Dùng repo private `vancuong2703/dot-gpt-mailbox` và PR nháp [#1](https://github.com/vancuong2703/dot-gpt-mailbox/pull/1) đã chuẩn bị. Giữ PR mở, không merge, không đưa mã nguồn dự án vào repo này.
 
-Thêm `"AGY_DOT_REVIEW_REPO": "vancuong2703/dot-mailbox"` vào `env` ở ví dụ trên, đặt số PR đúng và thiết lập trigger GitHub riêng chỉ cho PR hộp thư. Đừng bật trigger với cả repo hoặc tùy ý theo input. Bản thử repo hộp thư chỉ nhận `mode: "summary"` như ping: comment dùng ID, SHA của placeholder và preset. Không có nội dung dự án. Khi cần Dot rà mã nguồn thật, phải chọn riêng repo/commit được phép đọc, không upload dữ liệu qua PR hộp thư.
+Thêm `"AGY_DOT_REVIEW_REPO": "vancuong2703/dot-gpt-mailbox"` vào `env` ở ví dụ trên, đặt `AGY_DOT_REVIEW_PR=1` và `AGY_DOT_RESULT_ACTOR=vancuong2703`. Tác vụ Dot chỉ dùng PR hộp thư này. Đừng bật trigger với cả repo hoặc tùy ý theo input. Bản thử repo hộp thư chỉ nhận `mode: "summary"` như ping: comment dùng ID, SHA của placeholder và preset. Không có nội dung dự án. Khi cần Dot rà mã nguồn thật, phải chọn riêng repo/commit được phép đọc, không upload dữ liệu qua PR hộp thư.
