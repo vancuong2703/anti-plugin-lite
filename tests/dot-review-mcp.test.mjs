@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBridge, createHandler, DotGitSubmitUnknownError, encodeComment, parseResult } from '../scripts/dot-review-mcp.mjs';
 
-import { REQ_V3, RES_V2, ALL_MODES, refValid, hasSecret, sanitizeTask, sanitizePaths, MAILBOX } from '../scripts/dot-review-mcp.mjs';
+import { REQ_V3, RES_V2, ALL_MODES, refValid, hasSecret, sanitizeTask, sanitizeContext, MAX_CONTEXT_CHARS, sanitizePaths, MAILBOX } from '../scripts/dot-review-mcp.mjs';
 
 test('Phase 2 guards task secrets, refs and relative paths', () => {
   assert.equal(ALL_MODES.length, 7);
@@ -11,12 +11,34 @@ test('Phase 2 guards task secrets, refs and relative paths', () => {
     assert.equal(hasSecret(secret), true);
     assert.throws(() => sanitizeTask(secret), /secret/);
   }
-  for (const bad of [null, '', ' ', 'x'.repeat(1501)]) assert.throws(() => sanitizeTask(bad));
+  for (const bad of [null, '', ' ', 'x'.repeat(3001)]) assert.throws(() => sanitizeTask(bad));
+  assert.equal(sanitizeTask('x'.repeat(3000)).length, 3000);
   assert.equal(refValid('feature/a-1.0'), true);
   for (const ref of ['', '../bad', 'a..b', '/main', 'main/', 'a//b', 'a b', 'a'.repeat(121)]) assert.equal(refValid(ref), false);
   assert.deepEqual(sanitizePaths(['lib/a.mjs','tests\\a.mjs']), ['lib/a.mjs','tests\\a.mjs']);
   assert.throws(() => sanitizePaths(['config/token=fixture']), /possible secret/);
   for (const paths of [[], null, Array(13).fill('ok'), ['../x'], ['a/../b'], ['a\\..\\b'], ['/x'], ['\\x'], ['C:x'], ['https://x'], ['x\n'], ['x'.repeat(201)]]) assert.throws(() => sanitizePaths(paths));
+});
+
+test('context is bounded, secret-blocking and upgrades legacy UI/tests requests to v3', async () => {
+  assert.equal(MAX_CONTEXT_CHARS, 6000);
+  assert.equal(sanitizeContext(' \x00DOM\n\tstyle '), 'DOM\n\tstyle');
+  assert.equal(sanitizeContext('x'.repeat(6000)).length, 6000);
+  for (const bad of [null, '', ' ', 'x'.repeat(6001), 'Bearer abc', 'api_key=abc']) {
+    assert.throws(() => sanitizeContext(bad));
+    const f = phase2Bridge();
+    await assert.rejects(f.bridge('dot_submit', { pr:1, mode:'ui', sourcePr:7, context:bad }));
+    assert.equal(f.calls.length, 0);
+  }
+  for (const mode of ['ui','tests','ask']) {
+    const f = phase2Bridge();
+    await f.bridge('dot_submit', { pr:1, mode, sourcePr:7, context:' \x00DOM\n\tstyle ', ...(mode === 'ask' ? { task:'x'.repeat(3000) } : {}) });
+    const body = f.calls.at(-1).at(-1).slice(5);
+    assert.ok(body.startsWith(REQ_V3));
+    const payload = JSON.parse(body.split('\n')[2]);
+    assert.equal(payload.context, 'DOM\n\tstyle');
+    if (mode === 'ask') assert.equal(payload.task.length, 3000);
+  }
 });
 
 test('v2 result findings and Draft PR are strictly validated; v1 remains exact', () => {

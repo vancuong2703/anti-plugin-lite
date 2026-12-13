@@ -5,12 +5,13 @@ import { agyPaths } from '../lib/paths.mjs';
 import { createSettingsStore, parseDotGitAllowedRepos } from '../lib/settings.mjs';
 import { attachStdioTransport } from '../lib/mcp-stdio.mjs';
 import { createDotGitJobsStore, safeSummary } from '../lib/dot-git-jobs.mjs';
-import { ALL_MODES, sanitizeTask, sanitizePaths, createBridge, createHandler, DotGitSubmitUnknownError, exact, github, isObject, MAILBOX, OWNER, prField, SHA_PATTERN } from './dot-review-mcp.mjs';
+import { captureLiveUiSnapshot, UI_SNAPSHOT_REGIONS } from '../lib/dot-git-ui-snapshot.mjs';
+import { ALL_MODES, hasSecret, sanitizeContext, sanitizeTask, sanitizePaths, createBridge, createHandler, DotGitSubmitUnknownError, exact, github, isObject, MAILBOX, OWNER, prField, SHA_PATTERN } from './dot-review-mcp.mjs';
 
 const PROVIDER = 'dot-git-mcp';
 const MAILBOX_PR = 1;
 const SHA_FIELD = { type:'string', pattern:SHA_PATTERN, description:'Exact current 40-character lowercase HEAD commit SHA.' };
-export const DOT_GIT_MAX_WAIT_MS = 300_000;
+export const DOT_GIT_MAX_WAIT_MS = 600_000;
 export const DOT_GIT_POLL_STEPS_MS = Object.freeze([15_000, 20_000, 30_000, 45_000]);
 const ENABLE_CHECK_MS = 1000;
 const MAX_API_TIMEOUT_MS = 20_000;
@@ -22,22 +23,28 @@ class DotGitDeadline extends Error { constructor() { super('Dot Git result wait 
 
 export const DOT_GIT_TOOLS = [
   {
+    name:'dot_git_capture_ui',
+    description:'Capture a read-only, sanitized DOM and computed-style snapshot of a live Antigravity UI region (overview, composer, sidebar, panel, popover) to attach as context in dot_git_subagent_run. Never reads chat text or secrets.',
+    inputSchema:{ type:'object', properties:{ region:{ type:'string', enum:UI_SNAPSHOT_REGIONS } }, required:['region'], additionalProperties:false },
+  },
+  {
     name:'dot_git_status',
     description:'Check whether the Dot Git worker is enabled and the approved private GitHub mailbox is accessible. Does not submit a job.',
     inputSchema:{ type:'object', properties:{}, additionalProperties:false },
   },
   {
     name:'dot_git_subagent_run',
-    description:'Only when the user asks: start one background Dot Git job. Modes: summary ping; ui/tests/code-review/security static review; ask a bounded question; implement creates a Draft PR only with explicit settings opt-in. Use sourceRepo plus sourcePr or sourceRef, optional task/paths and exact sourceHeadSha. Never include secrets. Waits by default, never resubmits; recover uncertain jobs with dot_git_list_jobs and dot_git_subagent_result.',
+    description:'Only when the user asks: start one background Dot Git job. Modes: summary ping; ui/tests/code-review/security static review; ask a bounded question; implement creates a Draft PR only with explicit settings opt-in. Use sourceRepo plus sourcePr or sourceRef, optional task/paths, sanitized context and exact sourceHeadSha. Never include secrets. Waits by default, never resubmits; recover uncertain jobs with dot_git_list_jobs and dot_git_subagent_result.',
     inputSchema:{
       type:'object',
       properties:{
         mode:{ type:'string', enum:ALL_MODES }, sourceRepo:{ type:'string' }, sourcePr:prField,
         sourceRef:{ type:'string', minLength:1, maxLength:120 }, sourceHeadSha:SHA_FIELD,
-        task:{ type:'string', minLength:1, maxLength:1500 },
+        task:{ type:'string', minLength:1, maxLength:3000 },
+        context:{ type:'string', minLength:1, maxLength:6000, description:'Optional sanitized observational evidence (e.g. from dot_git_capture_ui or sanitized Windows test failure log). Never include secrets or chat contents.' },
         paths:{ type:'array', minItems:1, maxItems:12, items:{ type:'string', minLength:1, maxLength:200 } },
         wait:{ type:'boolean', default:true },
-        timeoutMs:{ type:'integer', minimum:1, maximum:DOT_GIT_MAX_WAIT_MS, default:DOT_GIT_MAX_WAIT_MS, description:'Maximum wait after the request was posted, including result lookups.' },
+        timeoutMs:{ type:'integer', minimum:1, maximum:DOT_GIT_MAX_WAIT_MS, description:'Maximum wait after the request was posted, including result lookups. Defaults to 540000 ms for implement, 300000 ms otherwise.' },
       },
       required:['mode'], additionalProperties:false,
     },
@@ -100,15 +107,16 @@ export function getDotGitStatus({ settingsStore, api = github } = {}) {
 
 function parseRun(args) {
   if (!isObject(args)) throw Error('Pass an object with a Dot Git mode.');
-  const { wait = true, timeoutMs = DOT_GIT_MAX_WAIT_MS, ...work } = args;
+  const { wait = true, timeoutMs = args.mode === 'implement' ? 540_000 : 300_000, ...work } = args;
   if (typeof wait !== 'boolean' || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DOT_GIT_MAX_WAIT_MS) {
-    throw Error('Use a boolean wait and timeoutMs from 1 to 300000.');
+    throw Error('Use a boolean wait and timeoutMs from 1 to 600000.');
   }
   const submit = { pr:MAILBOX_PR, mode:work.mode };
-  if (!ALL_MODES.includes(work.mode) || !Object.keys(work).every(k => ['mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths'].includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
+  if (!ALL_MODES.includes(work.mode) || !Object.keys(work).every(k => ['mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context'].includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
   if (work.mode === 'summary' && !exact(work, ['mode'])) throw Error('Use summary alone for a ping.');
   if (Object.hasOwn(work, 'task')) work.task = sanitizeTask(work.task);
   if (Object.hasOwn(work, 'paths')) work.paths = sanitizePaths(work.paths);
+  if (Object.hasOwn(work, 'context')) work.context = sanitizeContext(work.context);
   Object.assign(submit, work);
 
 
@@ -116,7 +124,7 @@ function parseRun(args) {
 }
 
 export function createDotGitHandler({ settingsStore, jobsStore, api = github, makeId,
-  clock = ()=>performance.now(), timestamp = Date.now, delay = sleep } = {}) {
+  clock = ()=>performance.now(), timestamp = Date.now, delay = sleep, captureUi = captureLiveUiSnapshot } = {}) {
   const { enabled, allowImplement, bridge, getStatus } = createTransport({ settingsStore, api, makeId, clock });
 
   function metadata(job, mode, status) {
@@ -210,6 +218,11 @@ export function createDotGitHandler({ settingsStore, jobsStore, api = github, ma
   }
 
   const call = async (name, args = {}) => {
+    if (name === 'dot_git_capture_ui') {
+      if (!exact(args, ['region'])) throw Error('Pass a UI snapshot region only.');
+      if (!enabled()) return disabled();
+      return { provider:PROVIDER, ...(await captureUi({ region:args.region, hasSecretFn:hasSecret })) };
+    }
     if (name === 'dot_git_status') {
       if (!exact(args, [])) throw Error('dot_git_status does not accept arguments.');
       return getStatus();

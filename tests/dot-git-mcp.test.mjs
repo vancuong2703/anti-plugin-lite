@@ -64,7 +64,7 @@ test('Phase 2 secret guard blocks before GitHub and implement revocation blocks 
   for (const args of [
     { mode:'ask', task:'Bearer abcdefgh' }, { mode:'security', task:'api-key=abc' },
     { mode:'security', paths:['config/token=fixture'] },
-    { mode:'security', paths:['../bad'] }, { mode:'ask', task:'x'.repeat(1501) },
+    { mode:'security', paths:['../bad'] }, { mode:'ask', task:'x'.repeat(3001) },
   ]) assert.equal((await call(f.handler, 'dot_git_subagent_run', args)).isError, true);
   assert.equal(f.calls.length, 0);
   for (const stopAt of ['/user', '/repos/' + REPO, '/commits/', '--method']) {
@@ -143,6 +143,8 @@ function fixture({ settings = { enabled:true, dotGitEnabled:true }, sourcePr = s
     extra?.(args, options, elapsed);
     if (args[0] === '/user') return owner;
     if (args[0] === '/repos/' + MAILBOX + '/pulls/1') return mailboxPr;
+    if (args[0] === '/repos/' + REPO) return { owner, default_branch:'main' };
+    if (args[0].includes('/commits/')) return { sha:SOURCE_HEAD };
     if (args[0] === '/repos/' + REPO + '/pulls/7') return sourcePr;
     if (args[0] === '--method') return apiPost ? apiPost(args) : { id:19, user:owner };
     if (args[0].includes('/issues/1/comments?')) {
@@ -226,7 +228,7 @@ test('rejects prompt, shell, arbitrary destinations, malformed IDs and stale/for
     { ...testArgs, mode:'all' },
     { ...testArgs, mode:'summary' },
     { ...testArgs, wait:'false' },
-    { ...testArgs, timeoutMs:300001 },
+    { ...testArgs, timeoutMs:600001 },
   ]) {
     assert.equal((await call(f.handler,'dot_git_subagent_run',args)).isError,true);
   }
@@ -398,13 +400,67 @@ test('a pre-POST API or history error is not retried, and a local failure after 
   assert.equal(writesFailAfter.calls.filter(a=>a[0]==='--method').length,1);
 });
 
+test('context and 3000-character tasks forward safely without persisting evidence', async t => {
+  const { jobsStore } = storeFixture(t);
+  const f = fixture({ jobsStore });
+  for (const context of ['', null, 'x'.repeat(6001), 'password=abc', 'Bearer abc']) {
+    assert.equal((await call(f.handler, 'dot_git_subagent_run', { mode:'ui', sourcePr:7, context })).isError, true);
+  }
+  assert.equal(f.calls.length, 0);
+  const result = await call(f.handler, 'dot_git_subagent_run', { mode:'ui', sourcePr:7, task:'x'.repeat(3000), context:' \x00DOM\n\tstyles ', wait:false });
+  assert.equal(result.structuredContent.status, 'submitted');
+  const body = requestBody(f.calls.at(-1));
+  assert.ok(body.startsWith('agy-dot-request/v3'));
+  assert.equal(JSON.parse(body.split('\n')[2]).context, 'DOM\n\tstyles');
+  assert.equal(JSON.parse(body.split('\n')[2]).task.length, 3000);
+  assert.equal(JSON.stringify(jobsStore.list()).includes('styles'), false);
+  const tools = (await f.handler({ id:1, method:'tools/list' })).result.tools;
+  const schema = tools.find(t => t.name === 'dot_git_subagent_run').inputSchema;
+  assert.equal(schema.properties.task.maxLength, 3000);
+  assert.equal(schema.properties.context.maxLength, 6000);
+  assert.equal(schema.properties.timeoutMs.maximum, 600000);
+});
+
+test('default waits are 9 minutes for implement, 5 otherwise, with a 10-minute cap', async () => {
+  for (const [mode, timeoutMs, expected] of [['implement', undefined, 540000], ['summary', undefined, 300000], ['implement', 600000, 600000]]) {
+    const f = fixture({ settings:{ enabled:true, dotGitEnabled:true, dotGitAllowImplement:true } });
+    const result = await call(f.handler, 'dot_git_subagent_run', { mode, ...(mode === 'implement' ? { task:'Fix layout' } : {}), ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+    assert.equal(result.structuredContent.status, 'pending');
+    assert.equal(result.structuredContent.timedOut, true);
+    assert.equal(f.time(), expected);
+    assert.equal(f.calls.filter(a => a[0] === '--method').length, 1);
+  }
+});
+
+test('capture UI validates arguments, respects enable flags and forwards secret guard without GitHub', async () => {
+  const settings = { enabled:true, dotGitEnabled:false };
+  const calls = [];
+  const handler = createDotGitHandler({ settingsStore:{ get:()=>settings }, api:()=>{ throw Error('No GitHub'); }, captureUi:async options => {
+    calls.push(options);
+    return { ok:true, region:options.region, context:'DOM' };
+  } });
+  assert.equal((await call(handler, 'dot_git_capture_ui', {})).isError, true);
+  assert.equal((await call(handler, 'dot_git_capture_ui', { region:'overview', extra:true })).isError, true);
+  assert.equal((await call(handler, 'dot_git_capture_ui', { region:'overview' })).structuredContent.status, 'disabled');
+  assert.equal(calls.length, 0);
+  settings.dotGitEnabled = true;
+  const result = (await call(handler, 'dot_git_capture_ui', { region:'overview' })).structuredContent;
+  assert.equal(result.provider, 'dot-git-mcp');
+  assert.equal(result.context, 'DOM');
+  assert.equal(calls[0].region, 'overview');
+  assert.equal(calls[0].hasSecretFn('password=abc'), true);
+  settings.enabled = false;
+  assert.equal((await call(handler, 'dot_git_capture_ui', { region:'overview' })).structuredContent.status, 'disabled');
+  assert.equal(calls.length, 1);
+});
+
 test('uses installed-style MCP config and exercises the real disabled stdio entrypoint', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'agy-dot-git-test-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const cfg = JSON.parse(fs.readFileSync(new URL('../mcp_config.json',import.meta.url),'utf8'));
   assert.equal(cfg.mcpServers['dot-git-mcp'].command,'node');
   assert.deepEqual(cfg.mcpServers['dot-git-mcp'].args,['./scripts/dot-git-mcp.mjs']);
-  assert.equal(cfg.mcpServers['dot-git-mcp'].timeoutSeconds,600);
+  assert.equal(cfg.mcpServers['dot-git-mcp'].timeoutSeconds,720);
   assert.equal(cfg.mcpServers['dot-git-mcp'].tools.dot_git_subagent_run.background,'always');
   const root = new URL('..',import.meta.url);
   const script = new URL(cfg.mcpServers['dot-git-mcp'].args[0], root);
@@ -422,7 +478,7 @@ test('uses installed-style MCP config and exercises the real disabled stdio entr
   assert.equal(res.status,0,res.stderr || res.error?.message);
   const map = new Map(res.stdout.trim().split('\n').map(line => { const msg=JSON.parse(line); return [msg.id,msg.result]; }));
   assert.equal(map.get(1).serverInfo.name,'dot-git-mcp');
-  assert.deepEqual(map.get(2).tools.map(t=>t.name),['dot_git_status','dot_git_subagent_run','dot_git_subagent_result','dot_git_list_jobs']);
+  assert.deepEqual(map.get(2).tools.map(t=>t.name),['dot_git_capture_ui','dot_git_status','dot_git_subagent_run','dot_git_subagent_result','dot_git_list_jobs']);
   assert.equal(map.get(3).structuredContent.status,'disabled');
   assert.equal(map.get(4).structuredContent.status,'disabled');
 });

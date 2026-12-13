@@ -15,6 +15,14 @@ const REQ = 'agy-dot-request/v1';
 const REVIEW_REQ = 'agy-dot-request/v2';
 const RES = 'agy-dot-result/v1';
 const MODES = ['summary', 'ui', 'tests'];
+export const MAX_CONTEXT_CHARS = 6000;
+export function sanitizeContext(context) {
+  if (typeof context !== 'string') throw Error('Invalid Dot Git context.');
+  const clean = context.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
+  if (!clean || clean.length > MAX_CONTEXT_CHARS) throw Error('Dot Git context must contain 1 to 6000 characters.');
+  if (hasSecret(clean)) throw Error('Dot Git context contains a possible secret. Remove it before submitting.');
+  return clean;
+}
 export const REQ_V3 = 'agy-dot-request/v3';
 export const RES_V2 = 'agy-dot-result/v2';
 export const ALL_MODES = ['summary', 'ui', 'tests', 'code-review', 'security', 'ask', 'implement'];
@@ -27,7 +35,7 @@ export function hasSecret(text) {
 export function sanitizeTask(task) {
   if (typeof task !== 'string') throw Error('Invalid Dot Git task.');
   const clean = task.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').trim();
-  if (!clean || clean.length > 1500) throw Error('Dot Git task must contain 1 to 1500 characters.');
+  if (!clean || clean.length > 3000) throw Error('Dot Git task must contain 1 to 3000 characters.');
   if (hasSecret(clean)) throw Error('Dot Git task contains a possible secret. Remove it before submitting.');
   return clean;
 }
@@ -183,10 +191,10 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
     }
     if (name === 'dot_submit') {
       const v3 = isObject(a) && (['code-review','security','ask','implement'].includes(a.mode) ||
-        (['ui','tests'].includes(a.mode) && (['sourceRef','task','paths'].some(k => Object.hasOwn(a, k)) ||
+        (['ui','tests'].includes(a.mode) && (['sourceRef','task','paths','context'].some(k => Object.hasOwn(a, k)) ||
           (Object.hasOwn(a, 'sourceRepo') && (typeof a.sourceRepo !== 'string' || a.sourceRepo.toLowerCase() !== REPO.toLowerCase())))));
       if (v3) {
-        const keys = ['pr','mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths'];
+        const keys = ['pr','mode','sourceRepo','sourcePr','sourceRef','sourceHeadSha','task','paths','context'];
         if (!ALL_MODES.includes(a.mode) || !Object.keys(a).every(k => keys.includes(k))) throw Error('Use an allowed Dot Git mode and source fields.');
         if (a.mode === 'implement' && !allowImplement) throw Error('Dot Git implement requires explicit Draft PR opt-in.');
         if (Object.hasOwn(a, 'sourcePr') && Object.hasOwn(a, 'sourceRef')) throw Error('Use sourcePr or sourceRef, not both.');
@@ -198,6 +206,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
         if (Object.hasOwn(a, 'sourceHeadSha') && !shaValid(a.sourceHeadSha)) throw Error('Invalid source head SHA.');
         const cleanTask = Object.hasOwn(a, 'task') ? sanitizeTask(a.task) : undefined;
         const cleanPaths = Object.hasOwn(a, 'paths') ? sanitizePaths(a.paths) : undefined;
+        const cleanContext = Object.hasOwn(a, 'context') ? sanitizeContext(a.context) : undefined;
         if (['ask','implement'].includes(a.mode) && !cleanTask) throw Error('This mode requires a task.');
         if (['ui','tests'].includes(a.mode) && a.sourcePr === undefined && a.sourceRef === undefined) throw Error('ui/tests require sourcePr or sourceRef.');
         const p = await checkedPr(a.pr);
@@ -218,7 +227,7 @@ export function createBridge({ api = github, repository = process.env.AGY_DOT_RE
         const delivery = a.mode === 'implement' ? 'draft_pr' : 'read_only';
         const request = { job_id:jobId, head_sha:p.head.sha, mode:a.mode, source_repo:targetRepo,
           ...(a.sourcePr !== undefined ? { source_pr:a.sourcePr } : { source_ref:resolvedRef }),
-          source_head_sha:resolvedSha, ...(cleanTask ? { task:cleanTask } : {}), ...(cleanPaths ? { paths:cleanPaths } : {}), delivery, allow_main_push:false };
+          source_head_sha:resolvedSha, ...(cleanTask ? { task:cleanTask } : {}), ...(cleanPaths ? { paths:cleanPaths } : {}), ...(cleanContext ? { context:cleanContext } : {}), delivery, allow_main_push:false };
         const job = { pr:a.pr, jobId, headSha:p.head.sha, sourceRepo:targetRepo,
           ...(a.sourcePr !== undefined ? { sourcePr:a.sourcePr } : { sourceRef:resolvedRef }), sourceHeadSha:resolvedSha, delivery };
         if (onSubmitting) await onSubmitting(job);

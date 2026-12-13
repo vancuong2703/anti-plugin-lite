@@ -60,12 +60,13 @@ test('install and uninstall against a temp home', () => {
     const inst = run('install.mjs');
     assert.equal(inst.status, 0, inst.stderr);
     assert.match(inst.stdout, /Đã cài Agy Lite 0\.1\.0\. Hãy mở lại Antigravity\./);
-    for (const f of ['plugin.json', 'mcp_config.json', 'hooks.json', 'scripts/external-agent-mcp.mjs', 'scripts/fast-tools-mcp.mjs', 'scripts/session-start-hook.mjs', 'scripts/dot-git-mcp.mjs', 'scripts/dot-review-mcp.mjs', 'skills/external-subagent/SKILL.md', 'skills/dot-git-subagent/SKILL.md', 'dist/renderer.js', 'lib/paths.mjs', 'lib/dot-git-jobs.mjs', 'sidecars/host/main.mjs']) {
+    for (const f of ['plugin.json', 'mcp_config.json', 'hooks.json', 'scripts/external-agent-mcp.mjs', 'scripts/fast-tools-mcp.mjs', 'scripts/session-start-hook.mjs', 'scripts/dot-git-mcp.mjs', 'scripts/dot-review-mcp.mjs', 'skills/external-subagent/SKILL.md', 'skills/dot-git-subagent/SKILL.md', 'dist/renderer.js', 'lib/paths.mjs', 'lib/dot-git-jobs.mjs', 'lib/dot-git-ui-snapshot.mjs', 'sidecars/host/main.mjs']) {
       assert.ok(fs.existsSync(path.join(p.installDir, f)), f);
     }
     assert.ok(!fs.existsSync(path.join(p.installDir, 'tests')));
     const dotMcp = JSON.parse(fs.readFileSync(path.join(p.installDir, 'mcp_config.json'), 'utf8')).mcpServers['dot-git-mcp'];
-    assert.equal(dotMcp.timeoutSeconds, 600);
+    assert.equal(dotMcp.timeoutSeconds, 720);
+    assert.equal(dotMcp.tools.dot_git_capture_ui.eager, false);
     assert.equal(dotMcp.tools.dot_git_subagent_run.background, 'always');
     assert.ok(dotMcp.tools.dot_git_list_jobs);
     const sc = JSON.parse(fs.readFileSync(path.join(p.installDir, 'sidecars/host/sidecar.json'), 'utf8'));
