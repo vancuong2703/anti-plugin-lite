@@ -23,6 +23,152 @@ import {
   createAiProvidersStore,
 } from '../lib/ai-providers-store.mjs';
 
+for (const protocol of AI_PROTOCOLS) {
+  test(`${protocol}: toolChoice none preserves tools and disables tool calling`, async () => {
+    const tools = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object' } }];
+    for (const options of [{ tools, toolChoice: 'none' }, { tools }, { tools: [], toolChoice: 'none' }]) {
+      await chatCompletion({ protocol, apiKey: 'sk-test' }, {
+        model: 'm', stream: false, ...options,
+        fetcher: async (_url, req) => {
+          const body = JSON.parse(req.body);
+          if (options.tools.length && options.toolChoice === 'none') {
+            assert.equal(body.tools.length, 1);
+            if (protocol === 'gemini') {
+              assert.deepEqual(body.toolConfig, { functionCallingConfig: { mode: 'NONE' } });
+            } else {
+              assert.deepEqual(body.tool_choice, protocol === 'anthropic' ? { type: 'none' } : 'none');
+            }
+          } else {
+            assert.equal(body.tool_choice, undefined);
+            assert.equal(body.toolConfig, undefined);
+          }
+          return jsonRes({});
+        },
+      });
+    }
+  });
+
+  test(`${protocol}: unsupported tool choice drops both tools and choice on schema fallback`, async () => {
+    for (const status of [400, 422]) {
+      for (const detail of ['Unknown parameter: ' + (protocol === 'gemini' ? 'toolConfig' : 'tool_choice'), 'Additional properties are not permitted']) {
+        const bodies = [];
+        const tools = [{ name: 'read_file', parameters: { type: 'object' } }];
+        await chatCompletion({ protocol, apiKey: 'sk-test' }, {
+          model: 'm', messages: [{ role: 'user', content: 'summarize' }],
+          tools, toolChoice: 'none', promptCacheKey: 'stable-cache', stream: false, autoRetry: false,
+          fetcher: async (_url, req) => {
+            bodies.push(JSON.parse(req.body));
+            return bodies.length === 1 ? jsonRes({ error: { message: detail } }, status) : jsonRes({});
+          },
+        });
+        assert.equal(bodies.length, 2);
+        assert.equal(bodies[0].tools.length, 1);
+        assert.equal(bodies[1].tools, undefined);
+        assert.equal(bodies[1].tool_choice, undefined);
+        assert.equal(bodies[1].toolConfig, undefined);
+        if (protocol === 'openai' || protocol === 'openai-responses') {
+          assert.equal(bodies[1].prompt_cache_key, 'stable-cache');
+        }
+        assert.equal(tools.length, 1, 'fallback must not mutate caller tools');
+      }
+    }
+  });
+}
+
+test('anthropic: promptCacheKey enables ephemeral caching on system, last tool and penultimate message', async () => {
+  const ephemeral = { type: 'ephemeral' };
+  const tools = [
+    { name: 'first', parameters: { type: 'object' } },
+    { name: 'last', parameters: { type: 'object' } },
+  ];
+  const histories = [
+    [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }, { role: 'user', content: 'latest' }],
+    [{ role: 'assistant', content: 'reading', toolCalls: [{ id: 'c1', name: 'first', arguments: {} }] }, { role: 'tool', toolCallId: 'c1', content: 'result' }],
+    [{ role: 'tool', toolCallId: 'c1', content: 'one' }, { role: 'tool', toolCallId: 'c2', content: 'two' }, { role: 'assistant', content: 'latest' }],
+    [{ role: 'user', content: 'only message' }],
+    [],
+  ];
+  for (const messages of histories) {
+    const original = structuredClone({ messages, tools });
+    for (const promptCacheKey of ['', 'stable-cache']) {
+      await chatCompletion({ protocol: 'anthropic', apiKey: 'sk-test' }, {
+        model: 'm', messages, systemPrompt: 'sys', tools, promptCacheKey,
+        fetcher: async (_url, req) => {
+          const body = JSON.parse(req.body);
+          if (!promptCacheKey) {
+            assert.equal(body.system, 'sys');
+            assert.equal(JSON.stringify(body).includes('cache_control'), false);
+          } else {
+            assert.deepEqual(body.system, [{ type: 'text', text: 'sys', cache_control: ephemeral }]);
+            assert.equal(body.tools[0].cache_control, undefined);
+            assert.deepEqual(body.tools[1].cache_control, ephemeral);
+            if (body.messages.length >= 2) {
+              const previous = body.messages.at(-2);
+              assert.deepEqual(previous.content.at(-1).cache_control, ephemeral);
+              for (const block of previous.content.slice(0, -1)) assert.equal(block.cache_control, undefined);
+              if (messages.length === 3 && messages[0].role === 'user') {
+                assert.equal(body.messages[0].content, 'first');
+                assert.equal(previous.content[0].text, 'second');
+              }
+            }
+            assert.equal(JSON.stringify(body.messages.at(-1) ?? {}).includes('cache_control'), false);
+          }
+          return jsonRes({});
+        },
+      });
+      assert.deepEqual({ messages, tools }, original, 'cache markers must not mutate caller inputs');
+    }
+  }
+});
+
+test('anthropic: cache_control schema fallback rebuilds a plain body while preserving tools and tool choice', async () => {
+  for (const status of [400, 422]) {
+    for (const detail of ['Unknown field: cache_control', 'Additional properties are not permitted']) {
+      const bodies = [];
+      await chatCompletion({ protocol: 'anthropic', apiKey: 'sk-test' }, {
+        model: 'm', systemPrompt: 'sys', promptCacheKey: 'stable-cache', autoRetry: false,
+        messages: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }],
+        tools: [{ name: 'read_file', parameters: { type: 'object' } }],
+        // An explicit cache error must not disable tool choice first.
+        toolChoice: detail.includes('cache_control') ? 'none' : '',
+        fetcher: async (_url, req) => {
+          bodies.push(JSON.parse(req.body));
+          return bodies.length === 1 ? jsonRes({ error: { message: detail } }, status) : jsonRes({});
+        },
+      });
+      assert.equal(bodies.length, 2);
+      assert.ok(JSON.stringify(bodies[0]).includes('cache_control'));
+      assert.equal(JSON.stringify(bodies[1]).includes('cache_control'), false);
+      assert.equal(bodies[1].system, 'sys');
+      assert.equal(bodies[1].messages[0].content, 'first');
+      assert.equal(bodies[1].tools.length, 1);
+      assert.deepEqual(bodies[1].tool_choice, bodies[0].tool_choice);
+    }
+  }
+});
+
+test('anthropic: tool choice and cache control fallbacks compose without losing conversation history', async () => {
+  const bodies = [];
+  await chatCompletion({ protocol: 'anthropic', apiKey: 'sk-test' }, {
+    model: 'm', systemPrompt: 'sys', promptCacheKey: 'stable-cache', toolChoice: 'none', autoRetry: false,
+    messages: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }],
+    tools: [{ name: 'read_file', parameters: { type: 'object' } }],
+    fetcher: async (_url, req) => {
+      bodies.push(JSON.parse(req.body));
+      return bodies.length <= 2
+        ? jsonRes({ error: { message: `Unknown field: ${bodies.length === 1 ? 'tool_choice' : 'cache_control'}` } }, 400)
+        : jsonRes({});
+    },
+  });
+  assert.equal(bodies.length, 3);
+  assert.equal(bodies[1].tools, undefined);
+  assert.equal(bodies[1].tool_choice, undefined);
+  assert.ok(JSON.stringify(bodies[1]).includes('cache_control'));
+  assert.deepEqual(bodies[2].messages, [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'second' }]);
+  assert.equal(bodies[2].system, 'sys');
+  assert.equal(JSON.stringify(bodies[2]).includes('cache_control'), false);
+});
+
 function jsonRes(body, status = 200, headers = {}) {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return {

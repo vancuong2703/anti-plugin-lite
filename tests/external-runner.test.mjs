@@ -826,7 +826,7 @@ test('runSession executes contiguous read-only tools in parallel, streams onDelt
   let inFlight = 0;
   let maxInFlight = 0;
   let stepCount = 0;
-  let wrapUpSawEmptyTools = false;
+  let wrapUpKeptToolsWithNone = false;
   let sawLiveStream = false;
 
   const { workDir, runner } = await makeTestEnv(t, {
@@ -838,12 +838,12 @@ test('runSession executes contiguous read-only tools in parallel, streams onDelt
       inFlight--;
       return { exitCode: 0, output: 'M file.txt' };
     },
-    chatFn: async (_prov, { tools, onDelta }) => {
+    chatFn: async (_prov, { tools, toolChoice, onDelta }) => {
       stepCount++;
       onDelta?.({ text: `streaming-${stepCount}`, reasoning: `think-${stepCount}`, usage: { output: 10 } });
       await new Promise((r) => setTimeout(r, 25));
-      if (tools.length === 0) {
-        wrapUpSawEmptyTools = true;
+      if (toolChoice === 'none' && tools.length > 0) {
+        wrapUpKeptToolsWithNone = true;
         return { text: 'Synthesized wrap-up answer.', reasoning: 'done', toolCalls: [], usage: { input: 10, output: 5, total: 15 } };
       }
       return {
@@ -870,7 +870,7 @@ test('runSession executes contiguous read-only tools in parallel, streams onDelt
   assert.equal(final.ok, true);
   assert.equal(final.status, 'completed');
   assert.equal(maxInFlight, 2);
-  assert.equal(wrapUpSawEmptyTools, true);
+  assert.equal(wrapUpKeptToolsWithNone, true);
   assert.equal(final.text, 'Synthesized wrap-up answer.');
   assert.equal(sawLiveStream, true);
   assert.deepEqual(final.steps.map((s) => s.summary), ['status', 'diff', 'file.txt']);
@@ -985,7 +985,27 @@ test('runSession persists conversationId, preserves on resume, defaults legacy d
   assert.equal(seen[0].conversationId, 'conv-mcp-1');
 });
 
-test('runSession forwards stable sessionId & promptCacheKey across tool steps, wrap-up, and resume while aggregating cacheRead', async (t) => {
+test('ask forwards a stable promptCacheKey across repeated calls with the same target and system prefix', async (t) => {
+  const calls = [];
+  const { runner } = await makeTestEnv(t, { chatFn: async (_provider, opts) => {
+    calls.push(opts);
+    return { text: 'ok', toolCalls: [], usage: {} };
+  } });
+  const prefix = 'Static instructions '.repeat(12).slice(0, 200);
+  assert.equal((await runner.ask({ prompt: 'first question', systemPrompt: prefix + 'first suffix' })).ok, true);
+  assert.equal((await runner.ask({ prompt: 'second question', systemPrompt: prefix + 'second suffix' })).ok, true);
+  assert.match(calls[0].promptCacheKey, /^agy_ask_[0-9a-f]{20}$/);
+  assert.equal(calls[1].promptCacheKey, calls[0].promptCacheKey);
+  assert.equal((await runner.ask({ prompt: 'third question', systemPrompt: 'Different instructions' })).ok, true);
+  assert.notEqual(calls[2].promptCacheKey, calls[0].promptCacheKey);
+  assert.equal((await runner.ask({ prompt: 'no system' })).ok, true);
+  assert.equal((await runner.ask({ prompt: 'still no system' })).ok, true);
+  assert.match(calls[3].promptCacheKey, /^agy_ask_[0-9a-f]{20}$/);
+  assert.equal(calls[4].promptCacheKey, calls[3].promptCacheKey);
+  await runner.flush();
+});
+
+test('runSession forwards workspace-stable promptCacheKey across steps, wrap-up, resume and independent sessions while aggregating cacheRead', async (t) => {
   const dataDir = mkTmp(t, 'agy-ext-cache-');
   const ws = mkTmp(t, 'agy-ext-cache-ws-');
   fs.writeFileSync(path.join(ws, 'a.txt'), 'hello', 'utf8');
@@ -1014,7 +1034,7 @@ test('runSession forwards stable sessionId & promptCacheKey across tool steps, w
     providersStore,
     settingsStore,
     chatFn: async (_prov, opts) => {
-      calls.push({ sessionId: opts.sessionId, promptCacheKey: opts.promptCacheKey, toolsCount: opts.tools.length });
+      calls.push({ sessionId: opts.sessionId, promptCacheKey: opts.promptCacheKey, toolsCount: opts.tools.length, toolChoice: opts.toolChoice, tools: opts.tools, systemPrompt: opts.systemPrompt });
       turn++;
       if (turn === 1) {
         return {
@@ -1048,10 +1068,17 @@ test('runSession forwards stable sessionId & promptCacheKey across tool steps, w
   assert.equal(r1.usage.cacheRead, 960);
   assert.equal(r1.lastCacheReadTokens, 960);
   assert.equal(calls.length, 2);
+  const cacheKey = calls[0].promptCacheKey;
+  assert.match(cacheKey, /^agy_ws_[0-9a-f]{20}$/);
   assert.equal(calls[0].sessionId, r1.sessionId);
-  assert.equal(calls[0].promptCacheKey, r1.sessionId);
   assert.equal(calls[1].sessionId, r1.sessionId);
-  assert.equal(calls[1].promptCacheKey, r1.sessionId);
+  assert.equal(calls[1].promptCacheKey, cacheKey);
+  assert.ok(calls[0].toolsCount > 0);
+  assert.equal(calls[1].toolsCount, calls[0].toolsCount);
+  assert.deepEqual(calls[1].tools, calls[0].tools);
+  assert.equal(calls[1].toolChoice, 'none');
+  assert.equal(calls[1].systemPrompt, calls[0].systemPrompt);
+  assert.match(calls[0].systemPrompt, /Workspace snapshot \(initial\):/);
 
   const r2 = await runner.runSession({ sessionId: r1.sessionId, prompt: 'Follow up', cwd: ws });
   assert.equal(r2.ok, true);
@@ -1059,7 +1086,20 @@ test('runSession forwards stable sessionId & promptCacheKey across tool steps, w
   assert.equal(r2.lastCacheReadTokens, 1200);
   assert.equal(calls.length, 3);
   assert.equal(calls[2].sessionId, r1.sessionId);
-  assert.equal(calls[2].promptCacheKey, r1.sessionId);
+  assert.equal(calls[2].promptCacheKey, cacheKey);
+  assert.notEqual(calls[2].toolChoice, 'none');
+
+  const r3 = await runner.runSession({ prompt: 'Independent inspection', cwd: ws, role: 'Implementer' });
+  assert.equal(r3.ok, true);
+  assert.equal(r3.status, 'completed');
+  assert.notEqual(r3.sessionId, r1.sessionId);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].sessionId, r3.sessionId);
+  assert.equal(calls[3].promptCacheKey, cacheKey);
+  assert.equal(calls[3].systemPrompt, calls[0].systemPrompt, 'role must not change static instructions');
+  assert.deepEqual(calls[3].tools, calls[0].tools);
+  for (const call of calls) assert.match(call.promptCacheKey, /^agy_ws_[0-9a-f]{20}$/);
+  await runner.flush();
 });
 
 test('compactHistory hysteresis compacts down to targetRatio so subsequent small appends preserve prefix cache', () => {
