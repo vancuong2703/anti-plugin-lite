@@ -305,6 +305,9 @@ export function createPanelFeature() {
       let statsSeq = 0;
       let provState = { status: 'idle', providers: [], presets: [], err: '', notice: '' };
       let provSeq = 0;
+      let dotCheckSeq = 0;
+      let dotCheck = 'idle';
+      let dotSaving = false;
       let provForm = null; // { id, name, protocol, baseUrl, apiKey, showKey, modelsText, fetchedModels, busy, msg, msgTone }
       let accState = { status: 'idle', active: null, history: [], readyCount: 0, globalResets: [], err: '' };
       let accSeq = 0;
@@ -360,6 +363,13 @@ export function createPanelFeature() {
 
       async function change(patch) {
         error = '';
+        const changesDot = 'dotGitEnabled' in patch || 'enabled' in patch;
+        if (changesDot) {
+          if (dotSaving) return;
+          dotSaving = true;
+          resetDotCheck();
+          render();
+        }
         const finalPatch = ('language' in patch && !('vietnamese' in patch))
           ? { ...patch, vietnamese: patch.language === 'vi' }
           : patch;
@@ -369,6 +379,7 @@ export function createPanelFeature() {
         } catch (e) {
           error = `${tr(L(), 'Lỗi', 'Error')}: ${e?.message ?? e}`;
         }
+        if (changesDot) dotSaving = false;
         render();
       }
 
@@ -425,7 +436,7 @@ export function createPanelFeature() {
         const on = !!settings.enabled;
         const missing = !['language', 'dotGitEnabled'].includes(s.key) && !known.has(s.key);
         const dep = s.dependsOn && !settings[s.dependsOn];
-        const off = !on || missing || dep;
+        const off = !on || missing || dep || (s.key === 'dotGitEnabled' && dotSaving);
         const ctl = (labelId, descId) => (s.kind === 'select'
           ? selectCtl.renderTrigger({
               key: s.key,
@@ -589,6 +600,46 @@ export function createPanelFeature() {
         try { return new URL(url).host; } catch { return url || ''; }
       }
 
+      const dotEnabled = () => settings.enabled === true && settings.dotGitEnabled === true;
+      function resetDotCheck() {
+        ++dotCheckSeq;
+        dotCheck = 'idle';
+      }
+
+      async function checkDotConnection() {
+        if (!overlay || page !== 'providers' || query.trim() || !dotEnabled() || dotSaving || dotCheck === 'checking') return;
+        const seq = ++dotCheckSeq;
+        dotCheck = 'checking';
+        render();
+        let status = 'unavailable';
+        try {
+          const result = await rpc.call('dotGit.status', {});
+          if (result?.status === 'disabled') status = 'disabled';
+          if (result?.status === 'ready' && result.enabled === true) status = 'ready';
+        } catch { /* Never display raw GitHub CLI errors, credentials or URLs. */ }
+        if (seq !== dotCheckSeq || !overlay || !dotEnabled() || openPath !== pathname()) return;
+        dotCheck = status;
+        render();
+      }
+
+      function dotConnectionRow(lang) {
+        const status = !dotEnabled() ? 'disabled' : dotCheck;
+        const messages = {
+          disabled: tr(lang, 'Bật Agy Lite và Dot Git để kiểm tra.', 'Enable Agy Lite and Dot Git to check the connection.'),
+          idle: tr(lang, 'Chưa kiểm tra kết nối.', 'Connection not checked yet.'),
+          checking: tr(lang, 'Đang kiểm tra GitHub CLI và hộp thư…', 'Checking GitHub CLI and the mailbox…'),
+          ready: tr(lang, 'Đã kết nối với hộp thư GitHub (PR #1).', 'Connected to the GitHub mailbox (PR #1).'),
+          unavailable: tr(lang, 'Chưa kết nối được. Kiểm tra đăng nhập GitHub CLI và quyền truy cập PR #1.',
+            'Could not connect. Check GitHub CLI sign-in and access to mailbox PR #1.'),
+        };
+        return el('div', { class: 'flex flex-wrap items-center justify-between gap-2 px-2 py-1' },
+          el('span', { class: 'text-sm text-muted-foreground', role: 'status', 'aria-live': 'polite',
+            'data-agy-lite-dot-git-status': status }, messages[status]),
+          el('button', { type: 'button', class: C.btn, 'data-agy-lite-dot-git-check': true,
+            disabled: !dotEnabled() || dotSaving || status === 'checking', onclick: checkDotConnection },
+          tr(lang, 'Kiểm tra kết nối', 'Test connection')));
+      }
+
       function providersBody() {
         const lang = L();
         const out = [];
@@ -600,8 +651,9 @@ export function createPanelFeature() {
           settingRow(dotSetting),
           el('p', { class: 'px-2 text-xs text-muted-foreground' },
             tr(lang,
-              'Dùng như subagent, không phải model chat trực tiếp. Đăng nhập GitHub CLI rồi gọi dot_git_status trong Antigravity để kiểm tra.',
-              'Use as a subagent, not a direct chat model. Sign in to GitHub CLI, then call dot_git_status in Antigravity to check.')),
+              'Dùng như subagent, không phải model chat trực tiếp.',
+              'Use as a subagent, not a direct chat model.')),
+          dotConnectionRow(lang),
           el('p', { class: 'px-2 text-xs text-muted-foreground' },
             tr(lang,
               'Chỉ gửi mã việc, loại rà soát và tham chiếu PR. Không gửi mã nguồn, nội dung chat hoặc khóa API vào hộp thư.',
@@ -1843,6 +1895,7 @@ export function createPanelFeature() {
           searchEl.setAttribute('aria-label', ph);
         }
         const searching = query.trim() !== '';
+        if (dotCheck !== 'idle' && (page !== 'providers' || searching || !dotEnabled())) resetDotCheck();
         const def = PAGES[page];
         const title = searching ? tr(lang, 'Kết quả tìm kiếm', 'Search results') : tr(lang, def[0], def[1]);
         const sub = searching ? '' : tr(lang, def[2], def[3]);
@@ -1857,6 +1910,7 @@ export function createPanelFeature() {
       }
 
       function close() {
+        resetDotCheck();
         stopAccountsTimer();
         colorExpanded = false;
         selectCtl.close();
@@ -1948,6 +2002,14 @@ export function createPanelFeature() {
       document.addEventListener?.('agy-lite:accounts-synced', onAccountsSynced);
       document.addEventListener?.('agy-lite:quota-meter-updated', onQuotaMeterUpdated);
 
+      ctx.onSettings?.((next) => {
+        const changed = next.enabled !== settings.enabled || next.dotGitEnabled !== settings.dotGitEnabled;
+        settings = next;
+        if (changed) {
+          resetDotCheck();
+          render();
+        }
+      });
       attachEntry();
       const unsub = ticker.subscribe(attachEntry);
       return () => {

@@ -1052,3 +1052,72 @@ test('quotaMeter page loads summary, opens detail modal, and Escape closes modal
     assert.equal(find(env.body, '[data-agy-lite-panel]'), null);
   } finally { m.un(); m.restore(); }
 });
+
+test('Dot Git checks only on request; localized status is safe, and late checks cannot replace current results', async () => {
+  const env = setup();
+  const pending = [];
+  let settings = { enabled: true, dotGitEnabled: false, language: 'en' };
+  const m = mountPanel(env, { settings, rpc: { call: async (method, params) => {
+    if (method === 'settings.set') return (settings = { ...settings, ...params.patch });
+    if (method === 'dotGit.status') {
+      assert.deepEqual(params, {});
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    }
+    return { providers: [], presets: [] };
+  } } });
+  try {
+    find(env.body, '[data-agy-lite-entry]').click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    const check = () => find(panel, '[data-agy-lite-dot-git-check]');
+    const status = () => find(panel, '[data-agy-lite-dot-git-status]');
+    const toggle = () => find(panel, '[data-agy-lite-setting="dotGitEnabled"]').click();
+    navBy(panel, 'providers').click();
+    assert.equal(check().textContent, 'Test connection');
+    assert.ok('disabled' in check().attrs);
+    check().click();
+    assert.equal(pending.length, 0);
+    toggle(); await tick();
+    assert.equal(status().attrs['data-agy-lite-dot-git-status'], 'idle');
+    check().click();
+    assert.ok('disabled' in check().attrs);
+    assert.match(status().textContent, /Checking/);
+    check().click();
+    assert.equal(pending.length, 1);
+    navBy(panel, 'general').click();
+    navBy(panel, 'providers').click();
+    check().click();
+    pending[1].reject(new Error('secret-token'));
+    await tick();
+    assert.match(status().textContent, /Could not connect/);
+    assert.doesNotMatch(panel.textContent, /secret-token/);
+    pending[0].resolve({ enabled: true, status: 'ready' }); await tick();
+    assert.match(status().textContent, /Could not connect/);
+    check().click();
+    pending[2].resolve({ enabled: true, status: 'ready', extra: 'hidden' }); await tick();
+    assert.match(status().textContent, /Connected.*PR #1/);
+    assert.doesNotMatch(panel.textContent, /hidden/);
+    check().click();
+    toggle(); await tick(); toggle(); await tick();
+    pending[3].resolve({ enabled: true, status: 'ready' }); await tick();
+    assert.equal(status().attrs['data-agy-lite-dot-git-status'], 'idle');
+  } finally { m.un(); m.restore(); }
+});
+
+test('Dot Git handles a disabled sidecar and unavailable mailbox in Vietnamese', async () => {
+  const env = setup();
+  const replies = [{ enabled: false, status: 'disabled' }, { enabled: true, status: 'unavailable' }];
+  const m = mountPanel(env, { settings: { enabled: true, dotGitEnabled: true }, rpc: {
+    call: async (method) => method === 'dotGit.status' ? replies.shift() : {},
+  } });
+  try {
+    find(env.body, '[data-agy-lite-entry]').click();
+    const panel = find(env.body, '[data-agy-lite-panel]');
+    navBy(panel, 'providers').click();
+    const check = () => find(panel, '[data-agy-lite-dot-git-check]');
+    assert.equal(check().textContent, 'Kiểm tra kết nối');
+    check().click(); await tick();
+    assert.match(find(panel, '[data-agy-lite-dot-git-status]').textContent, /Bật Agy Lite/);
+    check().click(); await tick();
+    assert.match(find(panel, '[data-agy-lite-dot-git-status]').textContent, /Chưa kết nối được/);
+  } finally { m.un(); m.restore(); }
+});
