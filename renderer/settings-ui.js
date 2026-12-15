@@ -396,9 +396,9 @@ export const SETTINGS_UI = [
     kind: T,
   },
   {
-    group: 'Hội thoại', key: 'importer', label: 'Nhập dữ liệu (Claude Code & ChatGPT / Codex)', labelEn: 'Data importer (Claude Code & ChatGPT / Codex)',
-    description: 'Tự động quét và nhập dự án, hội thoại gốc, bộ nhớ, MCP và kỹ năng từ Claude Code, ứng dụng ChatGPT / Codex và ChatGPT Web Export.',
-    descriptionEn: 'Automatically scan and import projects, native conversations, memories, MCP servers, and skills from Claude Code, ChatGPT / Codex App, and ChatGPT Web Export.',
+    group: 'Hội thoại', key: 'importer', label: 'Nhập dữ liệu (Claude Code, Codex & DeepSeek Harness)', labelEn: 'Data importer (Claude Code, Codex & DeepSeek Harness)',
+    description: 'Tự động quét và nhập dự án, hội thoại gốc, bộ nhớ, MCP và kỹ năng từ Claude Code, ứng dụng ChatGPT / Codex, DeepSeek Harness và ChatGPT Web Export.',
+    descriptionEn: 'Automatically scan and import projects, native conversations, memories, MCP servers, and skills from Claude Code, ChatGPT / Codex App, DeepSeek Harness, and ChatGPT Web Export.',
     kind: T,
   },
 ];

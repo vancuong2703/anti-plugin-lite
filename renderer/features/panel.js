@@ -261,7 +261,7 @@ const PAGES = {
   providers: ['Nhà cung cấp API', 'API Providers', 'Gắn API key ngoài cho OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…', 'Attach external API keys for OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Groq, Ollama…'],
   stats: ['Thống kê', 'Statistics', 'Thống kê token theo hội thoại và toàn bộ.', 'Token usage per conversation and overall.'],
   quotaMeter: ['Đo giá trị quota', 'Quota Value', 'Đo số $ token theo giá công khai trên 1 thanh quota (5 giờ / Tuần) cho từng tài khoản riêng biệt.', 'Measure public-API token USD value per 5-hour / weekly quota bar separately for each account.'],
-  import: ['Nhập dữ liệu', 'Import data', 'Tự động quét và nhập dự án, hội thoại gốc từ Claude Code, ứng dụng ChatGPT / Codex và ChatGPT Web Export.', 'Automatically scan and import projects and native conversations from Claude Code, ChatGPT / Codex App, and ChatGPT Web Export.'],
+  import: ['Nhập dữ liệu', 'Import data', 'Tự động quét và nhập dự án, hội thoại gốc từ Claude Code, ứng dụng ChatGPT / Codex, DeepSeek Harness và ChatGPT Web Export.', 'Automatically scan and import projects and native conversations from Claude Code, ChatGPT / Codex App, DeepSeek Harness, and ChatGPT Web Export.'],
 };
 
 const PROTOCOL_OPTIONS = [

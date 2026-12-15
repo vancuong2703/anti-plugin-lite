@@ -142,7 +142,7 @@ export function createImportWizard({
   // Dedicated modal state (100% isolated per chosen source)
   let modalBackdrop = null;
   let modalDialog = null;
-  let activeSource = ''; // 'claude-code' | 'codex' | 'chatgpt'
+  let activeSource = ''; // 'claude-code' | 'codex' | 'chatgpt' | 'deepseek-harness'
   let modalStage = 'loading'; // 'loading' | 'file-pick' | 'review' | 'report'
   let modalTab = 'conversations'; // 'conversations' | 'memories' | 'extras'
   let busy = false;
@@ -218,6 +218,7 @@ export function createImportWizard({
   function sourceTitle(src, lang) {
     if (src === 'claude-code') return tr(lang, 'Nhập từ Claude Code', 'Import from Claude Code');
     if (src === 'codex') return tr(lang, 'Nhập từ ChatGPT / Codex', 'Import from ChatGPT / Codex');
+    if (src === 'deepseek-harness') return tr(lang, 'Nhập từ DeepSeek Harness', 'Import from DeepSeek Harness');
     if (src === 'chatgpt') return tr(lang, 'Nhập từ ChatGPT Web Export', 'Import from ChatGPT Web Export');
     return tr(lang, 'Nhập dữ liệu', 'Import data');
   }
@@ -1155,7 +1156,7 @@ export function createImportWizard({
         mkSection(tr(lang, 'Nhập dữ liệu', 'Data importer'), [
           mkRow(
             tr(lang, 'Tính năng Nhập dữ liệu đang tắt', 'Data importer is disabled'),
-            tr(lang, 'Bật tính năng này để nhập dự án và hội thoại từ Claude Code, ứng dụng ChatGPT / Codex và ChatGPT Web Export.', 'Enable this setting to import projects and conversations from Claude Code, ChatGPT / Codex App, and ChatGPT Web Export.'),
+            tr(lang, 'Bật tính năng này để nhập dự án và hội thoại từ Claude Code, ứng dụng ChatGPT / Codex, DeepSeek Harness và ChatGPT Web Export.', 'Enable this setting to import projects and conversations from Claude Code, ChatGPT / Codex App, DeepSeek Harness, and ChatGPT Web Export.'),
             el('button', {
               type: 'button',
               class: C.btnPrimary,
@@ -1190,6 +1191,17 @@ export function createImportWizard({
           onclick: () => openModal('codex'),
         }, tr(lang, 'Mở trình nhập…', 'Open importer…')),
         { id: 'imp-src-codex' },
+      ),
+      mkRow(
+        'DeepSeek Harness (dsh)',
+        tr(lang, 'Dự án, hội thoại, MCP và kỹ năng từ DeepSeek Harness (~/.dsh).', 'Projects, conversations, MCP servers, and skills from DeepSeek Harness (~/.dsh).'),
+        el('button', {
+          type: 'button',
+          class: C.btn,
+          'data-agy-lite-import-launch': 'deepseek-harness',
+          onclick: () => openModal('deepseek-harness'),
+        }, tr(lang, 'Mở trình nhập…', 'Open importer…')),
+        { id: 'imp-src-dsh' },
       ),
       mkRow(
         'ChatGPT Web Export (.zip / .json)',

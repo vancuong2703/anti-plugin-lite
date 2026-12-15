@@ -262,6 +262,7 @@ test('ui page collapses ring color pickers by default and expands on click; impo
     const launchClaude = find(panel, '[data-agy-lite-import-launch="claude-code"]');
     assert.ok(launchClaude);
     assert.ok(find(panel, '[data-agy-lite-import-launch="codex"]'));
+    assert.ok(find(panel, '[data-agy-lite-import-launch="deepseek-harness"]'));
     assert.ok(find(panel, '[data-agy-lite-import-launch="chatgpt"]'));
     launchClaude.click();
     await tick();

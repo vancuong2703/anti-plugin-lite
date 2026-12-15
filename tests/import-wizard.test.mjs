@@ -172,8 +172,9 @@ test('import-wizard launcher does NOT auto-scan; each source opens isolated 2-pa
     assert.equal(rpcCalls.length, 0);
     const launchClaude = find(root, 'data-agy-lite-import-launch', 'claude-code');
     const launchCodex = find(root, 'data-agy-lite-import-launch', 'codex');
+    const launchDsh = find(root, 'data-agy-lite-import-launch', 'deepseek-harness');
     const launchChatGpt = find(root, 'data-agy-lite-import-launch', 'chatgpt');
-    assert.ok(launchClaude && launchCodex && launchChatGpt);
+    assert.ok(launchClaude && launchCodex && launchDsh && launchChatGpt);
 
     // 2. Launch Claude Code -> isolated single-source scan inside dedicated fixed modal
     launchClaude.click();
@@ -232,6 +233,16 @@ test('import-wizard launcher does NOT auto-scan; each source opens isolated 2-pa
     const codexScan = rpcCalls[rpcCalls.length - 1];
     assert.equal(codexScan[0], 'import.scan');
     assert.deepEqual(codexScan[1].sources, ['codex']);
+    wiz.closeModal();
+
+    // 3b. Launch DeepSeek Harness -> isolated single-source scan for ['deepseek-harness'] ONLY
+    launchDsh.click();
+    await new Promise((r) => setTimeout(r, 10));
+    const dshModal = find(body, 'data-agy-lite-import-modal', 'deepseek-harness');
+    assert.ok(dshModal);
+    const dshScan = rpcCalls[rpcCalls.length - 1];
+    assert.equal(dshScan[0], 'import.scan');
+    assert.deepEqual(dshScan[1].sources, ['deepseek-harness']);
     wiz.closeModal();
 
     // 4. Launch ChatGPT Web -> opens file chooser first (no scan until file picked!)

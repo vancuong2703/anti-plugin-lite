@@ -302,6 +302,7 @@ test('import.* RPCs redact MCP secrets, enforce approval gate, and honor importe
     deps: {
       confirmNative: async () => allowApprove,
       scanClaudeCode: () => ({ source: 'claude-code', available: true, root: d, projects: [], conversations: [], memories: [], mcpServers: [], skills: [], commands: [], prompts: [], agents: [], instructions: [], errors: [] }),
+      scanDeepSeekHarness: () => ({ source: 'deepseek-harness', available: true, root: d, projects: [], conversations: [], memories: [], mcpServers: {}, skills: [], commands: [], prompts: [], agents: [], instructions: [], errors: [] }),
       planImport: () => fakePlan,
       executeImport: (args) => { execCalls.push(args); return { ok: true, projectsCreated: 1, conversationsImported: 1, plugin: { written: false }, errors: [] }; },
       readImportLedger: () => ({ version: 1, entries: [{ source: 'claude-code', sourceSessionId: 's1', title: 'Hi' }] }),
@@ -347,6 +348,9 @@ test('import.* RPCs redact MCP secrets, enforce approval gate, and honor importe
   assert.equal(autoScan.ok, true);
   assert.equal(autoScan.chatgptFile, null);
   assert.equal(autoScan.sources.find((s) => s.source === 'chatgpt')?.errors.length, 0);
+  const dshScan = await rpc('import.scan', { sources: ['deepseek-harness'] });
+  assert.equal(dshScan.ok, true);
+  assert.equal(dshScan.sources[0]?.source, 'deepseek-harness');
 
   // 6. Disabling importer setting blocks all import.* RPCs
   settings.set({ importer: false });
